@@ -142,12 +142,10 @@ Order By wins desc
 
 PLAYOFF_RECORDS_SQL = text('''
 With playoff_records as (
-  Select mm.propername,
-    sum(case when pm.winner = 'true' then 1 else 0 end) as wins,
-    sum(case when pm.winner = 'false' then 1 else 0 end) as losses
-  From playoffs_matchups pm
-  Left Join manager_map mm on pm.manager_guid = mm.manager_guid
-  Group By mm.propername
+  Select mm.propername, sum(case when winner = 'true' then 1 else 0 end) as wins, sum(case when winner = 'false' then 1 else 0 end) as losses
+From playoffs_matchups pm 
+Left join manager_map mm on pm.manager_guid = mm.manager_guid
+Group by mm.propername
 ), playoff_appearances as (
   Select propername, count(distinct season) as appearances
   From playoff_participants
