@@ -131,7 +131,6 @@ Full Join championships c on coalesce(w.propername, l.propername, a.propername) 
 Order By wins desc, championships desc
 ''')
 
-# MVP Awards
 BIGGEST_PLAYER_GAME_SQL = text('''
 Select r.season, r.week, mm.propername as manager, r.player_name, r.played_position, 
        r.points, r.team_name
@@ -181,7 +180,6 @@ Order By points ASC
 Limit 3
 ''')
 
-# Iron Man
 IRON_MAN_SQL = text('''
 Select mm.propername as manager, r.player_name, r.played_position,
        COUNT(*) as games_started,
@@ -197,7 +195,6 @@ Order By games_started DESC
 Limit 10
 ''')
 
-# Player Loyalty
 PLAYER_LOYALTY_SQL = text('''
 Select mm.propername as manager, r.player_name, r.played_position,
        COUNT(DISTINCT r.season) as seasons,
@@ -216,7 +213,6 @@ Order By seasons DESC, total_points DESC
 Limit 20
 ''')
 
-# Weekly blowouts and closest games
 WEEKLY_EXTREMES_SQL = text('''
 Select mh.season, mh.week,
        MAX(mh.pointdiff) as biggest_blowout_diff,
@@ -242,7 +238,6 @@ Group By mh.season, mh.week
 Order By mh.season, mh.week
 ''')
 
-# All-time extremes
 ALL_TIME_EXTREMES_SQL = text('''
 Select 'biggest_blowout' as type,
        mh.season, mh.week, mh.winningmanager, mh.losingmanager,
@@ -256,10 +251,9 @@ Select 'closest_game' as type,
        mh.season, mh.week, mh.winningmanager, mh.losingmanager,
        mh.winningpoints, mh.losingpoints, mh.pointdiff
 From matchuphistory mh
-Where mh.pointdiff = (SELECT MIN(pointdiff) FROM matchuphistory WHERE pointdiff > 0);
+Where mh.pointdiff = (SELECT MIN(pointdiff) FROM matchuphistory WHERE pointdiff > 0)
 ''')
 
-# Rivalry trophies
 RIVALRY_TROPHIES_SQL = text('''
 Select lr.winningmanager, lr.losingmanager, lr.wins, lr.losses,
        (lr.wins + lr.losses) as total_games,
@@ -270,7 +264,6 @@ Order By (lr.wins + lr.losses) DESC, win_pct DESC
 Limit 20
 ''')
 
-# Season standings
 SEASON_STANDINGS_SQL = text('''
 Select h.season, h.propername as manager, h.wins, h.losses, h.points_for, h.rank
 From historical_standings h
@@ -434,7 +427,7 @@ header { border-bottom: 4px solid var(--gold); padding-bottom: 16px; margin-bott
 h1 { margin: 0; font: 700 clamp(44px, 11vw, 84px)/0.95 var(--display); letter-spacing: -0.01em; }
 header p { margin: 8px 0 0; color: var(--muted); }
 .header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; }
-nav { display: flex; gap: 20px; font-weight: 500; flex-wrap: wrap; }
+nav { display: flex; gap: 20px; margin-top: 16px; font-weight: 500; flex-wrap: wrap; }
 nav a { color: var(--muted); text-decoration: none; padding-bottom: 2px; border-bottom: 2px solid transparent; }
 nav a:hover { color: var(--ink); }
 nav a[aria-current] { color: var(--ink); border-bottom-color: var(--turf); }
@@ -471,7 +464,6 @@ html[data-theme="light"] .theme-toggle .moon { display: none; }
 html[data-theme="dark"] .theme-toggle .sun { display: inline; }
 html[data-theme="dark"] .theme-toggle .moon { display: none; }
 
-/* ===== ORIGINAL PAGE STYLES (Matchups, Scores, Parlays) ===== */
 .matchup { padding: 32px 0; border-bottom: 1px solid var(--rule); }
 .score-callout { margin: 24px 0; padding: 18px 20px; border-left: 5px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, var(--paper)); }
 .score-callout h2 { margin: 0 0 4px; font: 700 28px/1.1 var(--display); }
@@ -518,13 +510,12 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .res.hit { color: var(--turf); }
 .res.miss, .res.pending { color: var(--muted); }
 
-/* ===== HALL OF FAME / LEAGUE LORE STYLES ===== */
+/* ===== LEAGUE LORE / HALL OF FAME STYLES ===== */
 .section { margin-top: 56px; }
 .section h2 { margin: 0 0 20px; font: 700 clamp(30px, 6vw, 44px)/1.05 var(--display); color: var(--ink); display: flex; align-items: center; gap: 12px; }
 .section h2::before { content: ""; width: 6px; height: 100%; background: var(--gold); border-radius: 3px; }
 .section h3 { margin: 28px 0 14px; font: 600 22px/1.2 var(--display); color: var(--turf); }
 
-/* Champion cards */
 .champion { display: grid; grid-template-columns: 90px 1fr; gap: 24px; align-items: center; padding: 28px; background: linear-gradient(90deg, color-mix(in srgb, var(--gold) 12%, var(--paper)), var(--paper)); border-left: 6px solid var(--gold); margin-bottom: 20px; border-radius: 0 12px 12px 0; transition: transform 0.2s, box-shadow 0.2s; }
 .champion:hover { transform: translateX(4px); box-shadow: 0 8px 24px color-mix(in srgb, var(--gold) 25%, transparent); }
 .champion .season { font: 700 56px/1 var(--display); color: var(--gold); text-align: center; text-shadow: 0 2px 8px color-mix(in srgb, var(--gold) 30%, transparent); }
@@ -533,7 +524,6 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .champion .name .trophy { font-size: 1.1em; margin-left: 8px; vertical-align: -2px; }
 .champion .team { color: var(--muted); font-size: 16px; font-weight: 500; }
 
-/* Championship games */
 .championship-game { display: grid; grid-template-columns: 1fr auto 1fr; gap: 20px; align-items: center; padding: 22px 0; border-bottom: 1px solid var(--rule); }
 .championship-game:last-child { border-bottom: none; }
 .championship-game .team { display: flex; flex-direction: column; gap: 4px; }
@@ -544,7 +534,6 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .championship-game .team .record { font-size: 14px; color: var(--muted); }
 .championship-game .vs { color: var(--muted); font-size: 16px; text-align: center; font-weight: 500; letter-spacing: 0.1em; }
 
-/* Tables */
 .award-table { width: 100%; border-collapse: collapse; font-size: 14px; }
 .award-table th, .award-table td { padding: 12px 10px; text-align: left; border-bottom: 1px solid var(--rule); }
 .award-table th { color: var(--muted); font-weight: 500; font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; background: color-mix(in srgb, var(--gold) 5%, var(--paper)); }
@@ -556,7 +545,6 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .award-table .points { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--turf); }
 .award-table .season { color: var(--muted); font-size: 13px; }
 
-/* Record rows */
 .record-row { display: grid; grid-template-columns: 52px 1fr auto auto; gap: 16px; align-items: center; padding: 18px 0; border-bottom: 1px solid var(--rule); transition: background 0.2s; }
 .record-row:hover { background: color-mix(in srgb, var(--gold) 5%, var(--paper)); }
 .record-row .rank { font: 700 40px/1 var(--display); color: var(--gold); text-align: right; }
@@ -567,7 +555,6 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .record-row .stat-value { font-variant-numeric: tabular-nums; font-weight: 600; }
 .record-row .pct { color: var(--turf); font-weight: 700; }
 
-/* Accordion */
 .accordion { border-top: 1px solid var(--rule); }
 .accordion summary { cursor: pointer; padding: 18px 0; font-weight: 600; color: var(--turf); list-style: none; font-size: 16px; display: flex; align-items: center; gap: 10px; transition: color 0.2s; }
 .accordion summary::-webkit-details-marker { display: none; }
@@ -582,7 +569,6 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .accordion-list .participant.bye { background: color-mix(in srgb, var(--turf) 20%, var(--paper)); color: var(--turf); font-weight: 600; }
 .accordion-list .participant.champ { background: var(--gold); color: var(--ink); }
 
-/* Season standings */
 .season-block { margin-bottom: 32px; }
 .season-block h3 { margin-bottom: 12px; }
 .season-table { width: 100%; border-collapse: collapse; font-size: 14px; }
@@ -594,7 +580,6 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .season-table .record { font-variant-numeric: tabular-nums; color: var(--muted); }
 .season-table .points { text-align: right; font-variant-numeric: tabular-nums; font-weight: 500; }
 
-/* Rivalry cards */
 .rivalry-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
 .rivalry-card { padding: 20px; background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; border-top: 4px solid var(--gold); transition: transform 0.2s, box-shadow 0.2s; }
 .rivalry-card:hover { transform: translateY(-2px); box-shadow: 0 8px 20px color-mix(in srgb, var(--gold) 15%, transparent); }
@@ -607,7 +592,6 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .rivalry-card .stat-label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; margin-top: 4px; }
 .rivalry-card .pct .stat-value { color: var(--turf); }
 
-/* Weekly extremes */
 .week-extremes { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
 .extreme-card { padding: 20px; background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; }
 .extreme-card.blowout { border-top: 4px solid #e04040; }
@@ -619,7 +603,6 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .extreme-card.blowout .diff { color: #e04040; }
 .extreme-card.nailbiter .diff { color: var(--turf); }
 
-/* All-time extremes */
 .alltime-extreme { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 20px; }
 .alltime-card { padding: 28px; background: linear-gradient(135deg, color-mix(in srgb, var(--gold) 10%, var(--paper)), var(--paper)); border-radius: 14px; border: 1px solid color-mix(in srgb, var(--gold) 30%, var(--rule)); text-align: center; }
 .alltime-card.closest { background: linear-gradient(135deg, color-mix(in srgb, var(--turf) 10%, var(--paper)), var(--paper)); border-color: color-mix(in srgb, var(--turf) 30%, var(--rule)); }
@@ -631,7 +614,6 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .alltime-card.blowout .diff { color: #e04040; }
 .alltime-card.closest .diff { color: var(--turf); }
 
-/* Player loyalty */
 .loyalty-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; }
 .loyalty-card { padding: 18px; background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; border-left: 4px solid var(--turf); }
 .loyalty-card .player-name { font: 700 17px/1.3 var(--display); margin-bottom: 4px; }
@@ -640,7 +622,6 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .loyalty-card .stat-label { color: var(--muted); }
 .loyalty-card .stat-value { font-weight: 600; font-variant-numeric: tabular-nums; }
 
-/* Iron man */
 .ironman-list { display: grid; gap: 12px; }
 .ironman-item { display: grid; grid-template-columns: 48px 1fr auto; gap: 16px; align-items: center; padding: 14px 16px; background: var(--paper); border: 1px solid var(--rule); border-radius: 10px; border-left: 4px solid var(--gold); }
 .ironman-item .rank { font: 700 28px/1 var(--display); color: var(--gold); text-align: right; }
@@ -649,13 +630,11 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 .ironman-item .meta { font-size: 13px; color: var(--muted); }
 .ironman-item .games { font: 700 22px/1 var(--display); color: var(--turf); text-align: right; }
 
-/* Badges */
 .badge { display: inline-block; padding: 2px 8px; border-radius: 10px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; }
 .badge.gold { background: var(--gold); color: var(--ink); }
 .badge.turf { background: var(--turf); color: var(--paper); }
 .badge.muted { background: var(--rule); color: var(--muted); }
 
-/* Responsive */
 @media (max-width: 720px) {
   .championship-game { grid-template-columns: 1fr; gap: 10px; text-align: center; }
   .championship-game .vs { text-align: center; }
@@ -698,7 +677,9 @@ html[data-theme="dark"] .theme-toggle .moon { display: none; }
 const D = __DATA__;
 const $ = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 const pts = n => String(Number(Number(n).toFixed(2)));
+const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 const app = document.getElementById("app");
+__SCRIPT__
 
 /* ============================================================
    THEME TOGGLE
@@ -707,7 +688,6 @@ const app = document.getElementById("app");
   const toggle = document.querySelector('.theme-toggle');
   if (!toggle) return;
   
-  // Get saved theme or default to system preference
   const saved = localStorage.getItem('theme');
   const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
   const initial = saved || (prefersDark ? 'dark' : 'light');
@@ -720,496 +700,12 @@ const app = document.getElementById("app");
     localStorage.setItem('theme', next);
   });
   
-  // Listen for system preference changes (only if user hasn't set a preference)
   window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
     if (!localStorage.getItem('theme')) {
       document.documentElement.setAttribute('data-theme', e.matches ? 'dark' : 'light');
     }
   });
 })();
-
-/* ============================================================
-   LEAGUE CHAMPIONS
-============================================================ */
-if (D.champions && D.champions.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🏆 League Champions"));
-  D.champions.forEach(c => {
-    const card = $("div", "champion");
-    card.innerHTML = `
-      <div class="season">${c.season}</div>
-      <div class="info">
-        <div class="name">${c.propername} <span class="trophy">🏆</span></div>
-        <div class="team">${c.team_name}</div>
-      </div>
-    `;
-    sec.append(card);
-  });
-  app.append(sec);
-}
-
-/* ============================================================
-   CHAMPIONSHIP GAMES
-============================================================ */
-if (D.championshipGames && D.championshipGames.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🏈 Championship Games"));
-  const bySeason = {};
-  D.championshipGames.forEach(g => {
-    if (!bySeason[g.season]) bySeason[g.season] = [];
-    bySeason[g.season].push(g);
-  });
-  Object.keys(bySeason).sort((a,b) => b-a).forEach(season => {
-    const games = bySeason[season];
-    sec.append($("h3", null, season + " Season"));
-    games.forEach(g => {
-      const winner = g.winner === "true" ? g : games.find(x => x !== g && x.winner === "true");
-      const loser = g.winner === "false" ? g : games.find(x => x !== g && x.winner === "false");
-      if (!winner || !loser) return;
-      const row = $("div", "championship-game");
-      row.innerHTML = `
-        <div class="team winner">
-          <div class="name">${winner.propername} <span class="trophy">🏆</span></div>
-          <div class="score">${pts(winner.points)} pts</div>
-          <div class="record">${winner.team_name}</div>
-        </div>
-        <div class="vs">vs</div>
-        <div class="team">
-          <div class="name">${loser.propername} <span class="trophy-runner">🥈</span></div>
-          <div class="score">${pts(loser.points)} pts</div>
-          <div class="record">${loser.team_name}</div>
-        </div>
-      `;
-      sec.append(row);
-    });
-  });
-  app.append(sec);
-}
-
-/* ============================================================
-   REGULAR SEASON CHAMPIONS (1st Round Byes)
-============================================================ */
-if (D.firstRoundByes && D.firstRoundByes.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🥇 Regular Season Champions (1st-Round Byes)"));
-  const table = $("table", "award-table");
-  table.innerHTML = `
-    <thead><tr>
-      <th>#</th><th>Season</th><th>Manager</th><th>Record</th><th>Points For</th><th>Seed</th>
-    </tr></thead>
-  `;
-  const body = $("tbody");
-  D.firstRoundByes.forEach(b => {
-    const row = $("tr", "bye");
-    row.innerHTML = `
-      <td class="rank">${b.rank}</td>
-      <td class="season">${b.season}</td>
-      <td class="name">${b.propername}</td>
-      <td>${b.wins}-${b.losses}</td>
-      <td class="points">${pts(b.points_for)}</td>
-      <td>#${b.rank}</td>
-    `;
-    body.append(row);
-  });
-  table.append(body);
-  sec.append(table);
-  app.append(sec);
-}
-
-/* ============================================================
-   PLAYOFF APPEARANCES BY SEASON
-============================================================ */
-if (D.playoffParticipants && D.playoffParticipants.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "📋 Playoff Appearances by Season"));
-  const bySeason = {};
-  D.playoffParticipants.forEach(p => {
-    if (!bySeason[p.season]) bySeason[p.season] = [];
-    bySeason[p.season].push(p);
-  });
-  Object.keys(bySeason).sort((a,b) => b-a).forEach(season => {
-    const participants = bySeason[season].sort((a,b) => a.rank - b.rank);
-    const details = $("details", "accordion");
-    details.innerHTML = `<summary>${season} Season (${participants.length} teams)</summary>`;
-    const list = $("ul", "accordion-list");
-    participants.forEach(p => {
-      const isBye = p.rank <= 2;
-      const isChamp = p.rank === 1;
-      const li = $("li");
-      li.innerHTML = `
-        <span class="seed">#${p.rank}${isBye ? ' (bye)' : ''}</span>
-        <span class="participants">
-          <span class="participant${isBye ? ' bye' : ''}${isChamp ? ' champ' : ''}">
-            ${p.propername} (${p.wins}-${p.losses})
-          </span>
-        </span>
-      `;
-      list.append(li);
-    });
-    details.append(list);
-    sec.append(details);
-  });
-  app.append(sec);
-}
-
-/* ============================================================
-   ALL-TIME RECORDS (REGULAR SEASON)
-============================================================ */
-if (D.allTimeRecords && D.allTimeRecords.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "📊 All-Time Records (Regular Season)"));
-  D.allTimeRecords.forEach((r, i) => {
-    const row = $("div", "record-row");
-    row.innerHTML = `
-      <div class="rank">${i + 1}</div>
-      <div class="name">${r.propername}</div>
-      <div class="stats">
-        <div class="stat"><span class="stat-label">W</span><span class="stat-value">${r.wins}</span></div>
-        <div class="stat"><span class="stat-label">L</span><span class="stat-value">${r.losses}</span></div>
-        <div class="stat"><span class="stat-label">PCT</span><span class="stat-value pct">${Number(r.win_percentage).toFixed(3)}</span></div>
-      </div>
-    `;
-    sec.append(row);
-  });
-  app.append(sec);
-}
-
-/* ============================================================
-   PLAYOFF RECORDS
-============================================================ */
-if (D.playoffRecords && D.playoffRecords.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "⚔️ All-Time Playoff Records"));
-  D.playoffRecords.forEach((r, i) => {
-    const row = $("div", "record-row");
-    row.innerHTML = `
-      <div class="rank">${i + 1}</div>
-      <div class="name">${r.propername}</div>
-      <div class="stats">
-        <div class="stat"><span class="stat-label">W</span><span class="stat-value">${r.wins}</span></div>
-        <div class="stat"><span class="stat-label">L</span><span class="stat-value">${r.losses}</span></div>
-        <div class="stat"><span class="stat-label">Apps</span><span class="stat-value">${r.appearances}</span></div>
-        <div class="stat"><span class="stat-label">Chips</span><span class="stat-value">${r.championships}</span></div>
-      </div>
-    `;
-    sec.append(row);
-  });
-  app.append(sec);
-}
-
-/* ============================================================
-   MVP AWARDS
-============================================================ */
-if (D.biggestPlayerGames && D.biggestPlayerGames.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "⚡ MVP Awards"));
-  
-  /* Biggest Single-Game Player Performance */
-  sec.append($("h3", null, "Biggest Single-Game Player Performances"));
-  let table = $("table", "award-table");
-  table.innerHTML = `
-    <thead><tr>
-      <th>#</th><th>Season</th><th>Week</th><th>Manager</th><th>Player</th><th>Pos</th><th>Points</th>
-    </tr></thead>
-  `;
-  let body = $("tbody");
-  D.biggestPlayerGames.forEach((g, i) => {
-    const row = $("tr");
-    row.innerHTML = `
-      <td class="rank">${i + 1}</td>
-      <td class="season">${g.season}</td>
-      <td class="season">Wk ${g.week}</td>
-      <td class="name">${g.manager}</td>
-      <td class="player">${g.player_name}</td>
-      <td class="pos">${g.played_position}</td>
-      <td class="points">${pts(g.points)}</td>
-    `;
-    body.append(row);
-  });
-  table.append(body);
-  sec.append(table);
-
-  /* Best Player Seasons */
-  if (D.bestPlayerSeasons && D.bestPlayerSeasons.length) {
-    sec.append($("h3", null, "Best Player Seasons (Total Points)"));
-    table = $("table", "award-table");
-    table.innerHTML = `
-      <thead><tr>
-        <th>#</th><th>Season</th><th>Manager</th><th>Player</th><th>Pos</th><th>Games</th><th>Total Pts</th>
-      </tr></thead>
-    `;
-    body = $("tbody");
-    D.bestPlayerSeasons.forEach((s, i) => {
-      const row = $("tr");
-      row.innerHTML = `
-        <td class="rank">${i + 1}</td>
-        <td class="season">${s.season}</td>
-        <td class="name">${s.manager}</td>
-        <td class="player">${s.player_name}</td>
-        <td class="pos">${s.played_position}</td>
-        <td>${s.games_played}</td>
-        <td class="points">${pts(s.total_points)}</td>
-      `;
-      body.append(row);
-    });
-    table.append(body);
-    sec.append(table);
-  }
-
-  /* Top 3 Team Games */
-  if (D.topTeamGames && D.topTeamGames.length) {
-    sec.append($("h3", null, "🏅 Highest Team Scores (Single Game)"));
-    table = $("table", "award-table");
-    table.innerHTML = `
-      <thead><tr>
-        <th>#</th><th>Season</th><th>Week</th><th>Manager</th><th>Team</th><th>Points</th>
-      </tr></thead>
-    `;
-    body = $("tbody");
-    D.topTeamGames.forEach((g, i) => {
-      const row = $("tr");
-      row.innerHTML = `
-        <td class="rank">${i + 1}</td>
-        <td class="season">${g.season}</td>
-        <td class="season">Wk ${g.week}</td>
-        <td class="name">${g.manager}</td>
-        <td>${g.team_name}</td>
-        <td class="points">${pts(g.points)}</td>
-      `;
-      body.append(row);
-    });
-    table.append(body);
-    sec.append(table);
-  }
-
-  /* Bottom 3 Team Games */
-  if (D.bottomTeamGames && D.bottomTeamGames.length) {
-    sec.append($("h3", null, "💀 Lowest Team Scores (Single Game)"));
-    table = $("table", "award-table");
-    table.innerHTML = `
-      <thead><tr>
-        <th>#</th><th>Season</th><th>Week</th><th>Manager</th><th>Team</th><th>Points</th>
-      </tr></thead>
-    `;
-    body = $("tbody");
-    D.bottomTeamGames.forEach((g, i) => {
-      const row = $("tr");
-      row.innerHTML = `
-        <td class="rank">${i + 1}</td>
-        <td class="season">${g.season}</td>
-        <td class="season">Wk ${g.week}</td>
-        <td class="name">${g.manager}</td>
-        <td>${g.team_name}</td>
-        <td class="points">${pts(g.points)}</td>
-      `;
-      body.append(row);
-    });
-    table.append(body);
-    sec.append(table);
-  }
-
-  app.append(sec);
-}
-
-/* ============================================================
-   IRON MAN AWARD
-============================================================ */
-if (D.ironMan && D.ironMan.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🛡️ Iron Man Award (Most Games Started)"));
-  const list = $("div", "ironman-list");
-  D.ironMan.forEach((p, i) => {
-    const item = $("div", "ironman-item");
-    item.innerHTML = `
-      <div class="rank">${i + 1}</div>
-      <div class="info">
-        <div class="player">${p.player_name}</div>
-        <div class="meta">${p.manager} • ${p.played_position} • ${p.first_season}–${p.last_season}</div>
-      </div>
-      <div class="games">${p.games_started}</div>
-    `;
-    list.append(item);
-  });
-  sec.append(list);
-  app.append(sec);
-}
-
-/* ============================================================
-   PLAYER LOYALTY (Same Manager, Multiple Seasons)
-============================================================ */
-if (D.playerLoyalty && D.playerLoyalty.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🤝 Player Loyalty (Same Manager, 2+ Seasons)"));
-  const grid = $("div", "loyalty-grid");
-  D.playerLoyalty.forEach(p => {
-    const card = $("div", "loyalty-card");
-    card.innerHTML = `
-      <div class="player-name">${p.player_name} <span class="badge turf">${p.seasons} Seasons</span></div>
-      <div class="player-meta">${p.manager} • ${p.played_position} • ${p.first_season}–${p.last_season}</div>
-      <div class="stat-row">
-        <span class="stat-label">Games</span>
-        <span class="stat-value">${p.total_games}</span>
-      </div>
-      <div class="stat-row">
-        <span class="stat-label">Total Pts</span>
-        <span class="stat-value">${pts(p.total_points)}</span>
-      </div>
-      <div class="stat-row">
-        <span class="stat-label">Avg/Game</span>
-        <span class="stat-value">${pts(p.avg_points)}</span>
-      </div>
-    `;
-    grid.append(card);
-  });
-  sec.append(grid);
-  app.append(sec);
-}
-
-/* ============================================================
-   WEEKLY BLOWOUTS & NAIL-BITERS
-============================================================ */
-if (D.weeklyExtremes && D.weeklyExtremes.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "📅 Weekly Blowouts & Nail-Biters"));
-  
-  D.weeklyExtremes.forEach(w => {
-    const details = $("details", "accordion");
-    details.innerHTML = `<summary>${w.season} Season – Week ${w.week}</summary>`;
-    const grid = $("div", "week-extremes");
-    grid.innerHTML = `
-      <div class="extreme-card blowout">
-        <div class="label">Biggest Blowout</div>
-        <div class="matchup">${w.bb_winner} def. ${w.bb_loser}</div>
-        <div class="score">${pts(w.bb_wp)} – ${pts(w.bb_lp)}</div>
-        <div class="diff">Margin: ${pts(w.biggest_blowout_diff)}</div>
-      </div>
-      <div class="extreme-card nailbiter">
-        <div class="label">Closest Game</div>
-        <div class="matchup">${w.cg_winner} def. ${w.cg_loser}</div>
-        <div class="score">${pts(w.cg_wp)} – ${pts(w.cg_lp)}</div>
-        <div class="diff">Margin: ${pts(w.closest_diff)}</div>
-      </div>
-    `;
-    details.append(grid);
-    sec.append(details);
-  });
-  app.append(sec);
-}
-
-/* ============================================================
-   ALL-TIME EXTREMES
-============================================================ */
-if (D.allTimeExtremes && D.allTimeExtremes.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🌍 All-Time League Extremes"));
-  const grid = $("div", "alltime-extreme");
-  D.allTimeExtremes.forEach(e => {
-    const isBlowout = e.type === "biggest_blowout";
-    const card = $("div", "alltime-card" + (isBlowout ? " blowout" : " closest"));
-    card.innerHTML = `
-      <div class="icon">${isBlowout ? "💥" : "📏"}</div>
-      <div class="title">${isBlowout ? "Biggest Blowout" : "Closest Game"}</div>
-      <div class="matchup">${e.winningmanager} def. ${e.losingmanager}</div>
-      <div class="score">${pts(e.winningpoints)} – ${pts(e.losingpoints)}</div>
-      <div class="diff">${pts(e.pointdiff)}</div>
-      <div style="font-size:13px;color:var(--muted);margin-top:8px;">${e.season} Season, Week ${e.week}</div>
-    `;
-    grid.append(card);
-  });
-  sec.append(grid);
-  app.append(sec);
-}
-
-/* ============================================================
-   RIVALRY TROPHIES
-============================================================ */
-if (D.rivalryTrophies && D.rivalryTrophies.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🏆 Rivalry Trophies (Head-to-Head Series)"));
-  const grid = $("div", "rivalry-grid");
-  D.rivalryTrophies.forEach(r => {
-    const card = $("div", "rivalry-card");
-    const leader = r.win_pct > 50 ? r.winningmanager : r.losingmanager;
-    const leaderPct = r.win_pct > 50 ? r.win_pct : 100 - r.win_pct;
-    card.innerHTML = `
-      <div class="matchup">
-        <span class="winner">${r.winningmanager}</span>
-        <span style="color:var(--muted);"> leads </span>
-        <span class="loser">${r.losingmanager}</span>
-        <span style="color:var(--muted); margin-left:4px;">${r.wins}–${r.losses}</span>
-      </div>
-      <div class="stats">
-        <div class="stat">
-          <div class="stat-value">${r.total_games}</div>
-          <div class="stat-label">Meetings</div>
-        </div>
-        <div class="stat">
-          <div class="stat-value">${r.wins}–${r.losses}</div>
-          <div class="stat-label">Series</div>
-        </div>
-        <div class="stat pct">
-          <div class="stat-value">${leaderPct}%</div>
-          <div class="stat-label">${leader}'s Win %</div>
-        </div>
-      </div>
-    `;
-    grid.append(card);
-  });
-  sec.append(grid);
-  app.append(sec);
-}
-
-/* ============================================================
-   SEASON-BY-SEASON STANDINGS
-============================================================ */
-if (D.seasonStandings && D.seasonStandings.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "📈 Season-by-Season Standings"));
-  
-  const bySeason = {};
-  D.seasonStandings.forEach(s => {
-    if (!bySeason[s.season]) bySeason[s.season] = [];
-    bySeason[s.season].push(s);
-  });
-  
-  Object.keys(bySeason).sort((a,b) => b-a).forEach(season => {
-    const standings = bySeason[season];
-    const block = $("div", "season-block");
-    block.append($("h3", null, season + " Season"));
-    const table = $("table", "season-table");
-    table.innerHTML = `
-      <thead><tr>
-        <th>#</th><th>Manager</th><th>Record</th><th>Points For</th>
-      </tr></thead>
-    `;
-    const body = $("tbody");
-    standings.forEach(s => {
-      const row = $("tr" + (s.rank === 1 ? " champ" : ""));
-      row.innerHTML = `
-        <td class="rank${s.rank === 1 ? ' champ' : ''}">${s.rank}</td>
-        <td class="name">${s.manager}</td>
-        <td class="record">${s.wins}-${s.losses}</td>
-        <td class="points">${pts(s.points_for)}</td>
-      `;
-      body.append(row);
-    });
-    table.append(body);
-    block.append(table);
-    sec.append(block);
-  });
-  app.append(sec);
-}
-
-/* ============================================================
-   FALLBACK
-============================================================ */
-if (!D.champions && !D.championshipGames && !D.firstRoundByes && !D.playoffParticipants && 
-    !D.allTimeRecords && !D.playoffRecords && !D.biggestPlayerGames && !D.bestPlayerSeasons &&
-    !D.topTeamGames && !D.bottomTeamGames && !D.ironMan && !D.playerLoyalty && 
-    !D.weeklyExtremes && !D.allTimeExtremes && !D.rivalryTrophies && !D.seasonStandings) {
-  app.append($("p", "empty", "No League Lore data available yet."));
-}
-
 </script>
 </body>
 </html>
@@ -1252,9 +748,9 @@ function matchup(m) {
     const sb = $("span", "b"); sb.style.flex = l;
     bar.append(sa, sb);
   }
-  const line = w > l ? A + " leads the series " + w + "\–" + l
-             : l > w ? B + " leads the series " + l + "\–" + w
-             : "Series tied " + w + "\–" + l;
+  const line = w > l ? A + " leads the series " + w + "–" + l
+             : l > w ? B + " leads the series " + l + "–" + w
+             : "Series tied " + w + "–" + l;
   series.append(bar, $("p", null, line));
   el.append(series);
 
@@ -1568,7 +1064,6 @@ if (D.biggestPlayerGames && D.biggestPlayerGames.length) {
   const sec = $("section", "section");
   sec.append($("h2", null, "⚡ MVP Awards"));
   
-  /* Biggest Single-Game Player Performance */
   sec.append($("h3", null, "Biggest Single-Game Player Performances"));
   let table = $("table", "award-table");
   table.innerHTML = `
@@ -1593,7 +1088,6 @@ if (D.biggestPlayerGames && D.biggestPlayerGames.length) {
   table.append(body);
   sec.append(table);
 
-  /* Best Player Seasons */
   if (D.bestPlayerSeasons && D.bestPlayerSeasons.length) {
     sec.append($("h3", null, "Best Player Seasons (Total Points)"));
     table = $("table", "award-table");
@@ -1620,14 +1114,13 @@ if (D.biggestPlayerGames && D.biggestPlayerGames.length) {
     sec.append(table);
   }
 
-  /* Top 3 Team Games */
   if (D.topTeamGames && D.topTeamGames.length) {
     sec.append($("h3", null, "🏅 Highest Team Scores (Single Game)"));
     table = $("table", "award-table");
     table.innerHTML = `
       <thead><tr>
         <th>#</th><th>Season</th><th>Week</th><th>Manager</th><th>Team</th><th>Points</th>
-      </tr></thead>
+      </tr></thead
     `;
     body = $("tbody");
     D.topTeamGames.forEach((g, i) => {
@@ -1646,14 +1139,13 @@ if (D.biggestPlayerGames && D.biggestPlayerGames.length) {
     sec.append(table);
   }
 
-  /* Bottom 3 Team Games */
   if (D.bottomTeamGames && D.bottomTeamGames.length) {
     sec.append($("h3", null, "💀 Lowest Team Scores (Single Game)"));
     table = $("table", "award-table");
     table.innerHTML = `
       <thead><tr>
         <th>#</th><th>Season</th><th>Week</th><th>Manager</th><th>Team</th><th>Points</th>
-      </tr></thead>
+      </tr></thead
     `;
     body = $("tbody");
     D.bottomTeamGames.forEach((g, i) => {
