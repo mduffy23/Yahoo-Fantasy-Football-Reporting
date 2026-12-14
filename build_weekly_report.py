@@ -281,8 +281,14 @@ def fetch_matchups(conn):
     matchups = to_records(df)
     history = to_records(pd.read_sql(HISTORY_SQL, con=conn))
     by_pair = {}
+    seen = set()
     for g in history:
         pair = frozenset((g["winningmanager"], g["losingmanager"]))
+        # Deduplicate by season, week, and manager pair (regardless of winner/loser order)
+        key = (g["season"], g["week"], pair)
+        if key in seen:
+            continue
+        seen.add(key)
         by_pair.setdefault(pair, []).append(g)
     for m in matchups:
         pair = frozenset((m["projectedwinningmanager"], m["projectedlosingmanager"]))
@@ -461,8 +467,6 @@ nav a[aria-current] { color: var(--ink); border-bottom-color: var(--turf); }
 .theme-toggle .moon { display: inline; }
 html[data-theme="light"] .theme-toggle .sun { display: inline; }
 html[data-theme="light"] .theme-toggle .moon { display: none; }
-html[data-theme="dark"] .theme-toggle .sun { display: inline; }
-html[data-theme="dark"] .theme-toggle .moon { display: none; }
 
 .matchup { padding: 32px 0; border-bottom: 1px solid var(--rule); }
 .score-callout { margin: 24px 0; padding: 18px 20px; border-left: 5px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, var(--paper)); }
@@ -1221,36 +1225,7 @@ if (D.playerLoyalty && D.playerLoyalty.length) {
   app.append(sec);
 }
 
-/* ============================================================
-   WEEKLY BLOWOUTS & NAIL-BITERS
-============================================================ */
-if (D.weeklyExtremes && D.weeklyExtremes.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "📅 Weekly Blowouts & Nail-Biters"));
-  
-  D.weeklyExtremes.forEach(w => {
-    const details = $("details", "accordion");
-    details.innerHTML = `<summary>${w.season} Season – Week ${w.week}</summary>`;
-    const grid = $("div", "week-extremes");
-    grid.innerHTML = `
-      <div class="extreme-card blowout">
-        <div class="label">Biggest Blowout</div>
-        <div class="matchup">${w.bb_winner} def. ${w.bb_loser}</div>
-        <div class="score">${pts(w.bb_wp)} – ${pts(w.bb_lp)}</div>
-        <div class="diff">Margin: ${pts(w.biggest_blowout_diff)}</div>
-      </div>
-      <div class="extreme-card nailbiter">
-        <div class="label">Closest Game</div>
-        <div class="matchup">${w.cg_winner} def. ${w.cg_loser}</div>
-        <div class="score">${pts(w.cg_wp)} – ${pts(w.cg_lp)}</div>
-        <div class="diff">Margin: ${pts(w.closest_diff)}</div>
-      </div>
-    `;
-    details.append(grid);
-    sec.append(details);
-  });
-  app.append(sec);
-}
+
 
 /* ============================================================
    ALL-TIME EXTREMES
@@ -1354,6 +1329,37 @@ if (D.seasonStandings && D.seasonStandings.length) {
     sec.append(block);
   });
   app.append(sec);
+}
+
+/* ============================================================
+   WEEKLY BLOWOUTS & NAIL-BITERS (Collapsible, at bottom)
+============================================================ */
+if (D.weeklyExtremes && D.weeklyExtremes.length) {
+  const details = $("details", "accordion");
+  details.innerHTML = `<summary>📅 Weekly Blowouts & Nail-Biters (${D.weeklyExtremes.length} weeks)</summary>`;
+  const sec = $("section", "section");
+  
+  D.weeklyExtremes.forEach(w => {
+    const grid = $("div", "week-extremes");
+    grid.innerHTML = `
+      <div class="extreme-card blowout">
+        <div class="label">Biggest Blowout</div>
+        <div class="matchup">${w.bb_winner} def. ${w.bb_loser}</div>
+        <div class="score">${pts(w.bb_wp)} – ${pts(w.bb_lp)}</div>
+        <div class="diff">Margin: ${pts(w.biggest_blowout_diff)}</div>
+      </div>
+      <div class="extreme-card nailbiter">
+        <div class="label">Closest Game</div>
+        <div class="matchup">${w.cg_winner} def. ${w.cg_loser}</div>
+        <div class="score">${pts(w.cg_wp)} – ${pts(w.cg_lp)}</div>
+        <div class="diff">Margin: ${pts(w.closest_diff)}</div>
+      </div>
+    `;
+    sec.append(grid);
+  });
+  
+  details.append(sec);
+  app.append(details);
 }
 
 /* ============================================================

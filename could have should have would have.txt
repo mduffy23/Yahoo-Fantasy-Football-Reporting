@@ -1,0 +1,16 @@
+Select Week, sum(Case When Duffy_Win = true then 1 else 0 end) as Wins From (
+Select m.week, m.team_name, m.points, mm.team_name as Duffy_Team, mm.points as Duffy_Points, m.points < mm.points as Duffy_Win
+From manager_info.matchups m
+left join manager_info.matchups mm on m.season = mm.season and m.week = mm.week and mm.team_name = 'Grit'
+Where m.season = 2026 
+and m.team_name <> 'Grit'
+and m.week in (
+Select week
+From matchuphistory
+Where losingmanager = 'Duffy'
+and season = 2026
+and pointdiff < 20
+)
+Order by m.Week
+) Group By week
+;
