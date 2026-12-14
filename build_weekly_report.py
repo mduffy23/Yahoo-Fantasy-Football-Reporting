@@ -427,6 +427,53 @@ nav a { color: var(--muted); text-decoration: none; padding-bottom: 2px; border-
 nav a:hover { color: var(--ink); }
 nav a[aria-current] { color: var(--ink); border-bottom-color: var(--turf); }
 
+/* ===== ORIGINAL PAGE STYLES (Matchups, Scores, Parlays) ===== */
+.matchup { padding: 32px 0; border-bottom: 1px solid var(--rule); }
+.score-callout { margin: 24px 0; padding: 18px 20px; border-left: 5px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, var(--paper)); }
+.score-callout h2 { margin: 0 0 4px; font: 700 28px/1.1 var(--display); }
+.score-callout p { margin: 4px 0; }
+.score-table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+.score-table th, .score-table td { padding: 12px 10px; text-align: left; border-bottom: 1px solid var(--rule); }
+.score-table th { color: var(--muted); font-size: 14px; font-weight: 500; }
+.score-table .points { text-align: right; font-variant-numeric: tabular-nums; }
+.score-table .lowest { background: color-mix(in srgb, var(--gold) 12%, var(--paper)); font-weight: 500; }
+.score-table .lowest .points { color: var(--turf); }
+.score-badge { display: inline-block; margin-left: 8px; color: var(--turf); font-size: 13px; font-weight: 500; }
+.teams { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; align-items: baseline; }
+.name { font: 700 clamp(28px, 6vw, 40px)/1.05 var(--display); overflow-wrap: anywhere; }
+.teams .b { text-align: right; }
+.vs { color: var(--muted); font-size: 15px; }
+.tag { display: block; font: 400 14px/1.4 var(--body); color: var(--turf); margin-top: 2px; }
+.series { margin: 20px 0 4px; }
+.bar { display: flex; height: 10px; gap: 2px; }
+.bar span { display: block; min-width: 3px; }
+.bar .a { background: var(--turf); }
+.bar .b { background: var(--ink); opacity: 0.8; }
+.bar .none { background: var(--rule); flex: 1; }
+.series p { margin: 8px 0 0; font-weight: 500; }
+.ledger { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 20px; }
+.game h4 { margin: 0; font: 500 15px/1.3 var(--body); color: var(--muted); }
+.margin { font: 700 56px/1 var(--display); color: var(--gold); margin: 2px 0 4px; }
+.game p { margin: 0; font-size: 15px; }
+.game .when { color: var(--muted); }
+.first, .empty { margin: 16px 0 0; color: var(--muted); }
+.prow { display: grid; grid-template-columns: 56px 1fr; gap: 12px; padding: 22px 0; border-bottom: 1px solid var(--rule); }
+.rank { font: 700 44px/1 var(--display); color: var(--gold); }
+.prow .name { font-size: clamp(26px, 5vw, 34px); }
+.track { margin: 8px 0 6px; }
+.prow p { margin: 0; font-size: 15px; color: var(--muted); }
+.bets { margin-top: 12px; }
+.bets summary { cursor: pointer; font-weight: 500; font-size: 15px; color: var(--turf); }
+.bets summary:hover { color: var(--ink); }
+.betlist { list-style: none; margin: 10px 0 0; padding: 0; border-top: 1px solid var(--rule); }
+.betlist li { display: grid; grid-template-columns: 52px 1fr auto; gap: 12px; align-items: baseline; padding: 8px 0; border-bottom: 1px solid var(--rule); font-size: 15px; }
+.betlist .wk { color: var(--muted); }
+.betlist .bet { overflow-wrap: anywhere; }
+.betlist.games li { grid-template-columns: 110px 1fr auto; }
+.res { font-weight: 500; }
+.res.hit { color: var(--turf); }
+.res.miss, .res.pending { color: var(--muted); }
+
 /* ===== HALL OF FAME / LEAGUE LORE STYLES ===== */
 .section { margin-top: 56px; }
 .section h2 { margin: 0 0 20px; font: 700 clamp(30px, 6vw, 44px)/1.05 var(--display); color: var(--ink); display: flex; align-items: center; gap: 12px; }
