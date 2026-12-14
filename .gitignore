@@ -3,3 +3,23 @@ site/
 __pycache__/
 *.pyc
 .env
+.agents/
+.github/
+.vscode/
+*.ipynb
+*.json
+credentials.json
+oauth2*.json
+sheet_service.json
+*.csv
+*.sql
+*.txt
+*.yml
+*.html
+# Keep these files
+!build_weekly_report.py
+!ingest.py
+!.gitignore
+CLAUDE.md
+README.md
+getParlays.py
