@@ -97,23 +97,27 @@ Order By wins desc
 ''')
 
 PLAYOFF_RECORDS_SQL = text('''
-With deduped_playoffs as (
-  -- Deduplicate: one row per team per game (playoffs_matchups may have multiple rows per team per game)
-  Select distinct on (season, week, matchup_id, manager_nickname)
-    season, week, matchup_id, manager_nickname, winner
+With playoff_games as (
+  -- Collapse participant rows to one result per actual game before counting.
+  Select season, week, matchup_id,
+    max(manager_nickname) filter (where winner::text = 'true') as winner_nickname,
+    max(manager_nickname) filter (where winner::text = 'false') as loser_nickname
   From playoffs_matchups
-  Order By season, week, matchup_id, manager_nickname
-), playoff_wins as (
-  Select mm.propername, count(*) as wins
-  From deduped_playoffs dp
-  Join manager_map mm on dp.manager_nickname = mm.manager_nickname
-  Where dp.winner = 'true'
-  Group By mm.propername
-), playoff_losses as (
-  Select mm.propername, count(*) as losses
-  From deduped_playoffs dp
-  Join manager_map mm on dp.manager_nickname = mm.manager_nickname
-  Where dp.winner = 'false'
+  Group By season, week, matchup_id
+), playoff_results as (
+  Select winner_nickname as manager_nickname, 'win' as result
+  From playoff_games
+  Where winner_nickname is not null
+  Union All
+  Select loser_nickname as manager_nickname, 'loss' as result
+  From playoff_games
+  Where loser_nickname is not null
+), playoff_records as (
+  Select mm.propername,
+    count(*) filter (where pr.result = 'win') as wins,
+    count(*) filter (where pr.result = 'loss') as losses
+  From playoff_results pr
+  Join manager_map mm on pr.manager_nickname = mm.manager_nickname
   Group By mm.propername
 ), playoff_appearances as (
   Select propername, count(distinct season) as appearances
@@ -125,15 +129,14 @@ With deduped_playoffs as (
   Group By propername
 )
 Select 
-  coalesce(w.propername, l.propername, a.propername, c.propername) as propername,
-  coalesce(w.wins, 0) as wins,
-  coalesce(l.losses, 0) as losses,
+  coalesce(p.propername, a.propername, c.propername) as propername,
+  coalesce(p.wins, 0) as wins,
+  coalesce(p.losses, 0) as losses,
   coalesce(a.appearances, 0) as appearances,
   coalesce(c.championships, 0) as championships
-From playoff_wins w
-Full Join playoff_losses l on w.propername = l.propername
-Full Join playoff_appearances a on coalesce(w.propername, l.propername) = a.propername
-Full Join championships c on coalesce(w.propername, l.propername, a.propername) = c.propername
+From playoff_records p
+Full Join playoff_appearances a on p.propername = a.propername
+Full Join championships c on coalesce(p.propername, a.propername) = c.propername
 Order By wins desc, championships desc
 ''')
 
@@ -686,6 +689,28 @@ html[data-theme="dark"] .theme-toggle .moon { display: inline; }
   <footer>Updated __UPDATED__</footer>
 </main>
 <script>
+/* Attach the theme control before page rendering code runs, and tolerate
+   browsers that block localStorage (such as some file:// contexts). */
+(function() {
+  const root = document.documentElement;
+  const toggle = document.querySelector('.theme-toggle');
+  const readSaved = () => { try { return localStorage.getItem('theme'); } catch (_) { return null; } };
+  const save = value => { try { localStorage.setItem('theme', value); } catch (_) {} };
+  const media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+  const saved = readSaved();
+  root.setAttribute('data-theme', saved || (media && media.matches ? 'dark' : 'light'));
+
+  if (toggle) toggle.addEventListener('click', () => {
+    const next = root.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    root.setAttribute('data-theme', next);
+    save(next);
+  });
+
+  if (media) media.addEventListener('change', event => {
+    if (!readSaved()) root.setAttribute('data-theme', event.matches ? 'dark' : 'light');
+  });
+})();
+
 const D = __DATA__;
 const $ = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 const pts = n => String(Number(Number(n).toFixed(2)));
@@ -693,31 +718,6 @@ const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
 const app = document.getElementById("app");
 __SCRIPT__
 
-/* ============================================================
-   THEME TOGGLE
-============================================================ */
-(function() {
-  const toggle = document.querySelector('.theme-toggle');
-  if (!toggle) return;
-  
-  const saved = localStorage.getItem('theme');
-  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-  const initial = saved || (prefersDark ? 'dark' : 'light');
-  document.documentElement.setAttribute('data-theme', initial);
-  
-  toggle.addEventListener('click', () => {
-    const current = document.documentElement.getAttribute('data-theme');
-    const next = current === 'dark' ? 'light' : 'dark';
-    document.documentElement.setAttribute('data-theme', next);
-    localStorage.setItem('theme', next);
-  });
-  
-  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
-    if (!localStorage.getItem('theme')) {
-      document.documentElement.setAttribute('data-theme', e.matches ? 'dark' : 'light');
-    }
-  });
-})();
 </script>
 </body>
 </html>
