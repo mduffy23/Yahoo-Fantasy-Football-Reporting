@@ -4,8 +4,8 @@ build_weekly_report.py - run the report queries and write a static site into ./s
 
 Pages written:
     site/index.html        matchup history for the current week
-    site/parlays.html      parlay hits and misses for the current season
     site/scores.html       all scores from the latest completed week
+    site/parlays.html      parlay hits and misses for the current season
     site/halloffame.html   league champions, playoff history, all-time records
 
 Usage:
@@ -13,9 +13,18 @@ Usage:
     python build_weekly_report.py
 
 Requires: pandas, sqlalchemy, psycopg2-binary
+
+File layout (top to bottom):
+    1. SQL queries and the fetch functions that run them
+    2. Page rendering: the Page dataclass, page definitions and main()
+    3. Front-end assets embedded as strings: HTML shell, CSS, and the
+       JavaScript that renders each page in the browser
 """
+
 import json
 import os
+import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,7 +32,14 @@ import pandas as pd
 from sqlalchemy import create_engine, text
 
 LEAGUE = "Mercy Fantasy"
+OUTPUT_DIR = Path("site")
 
+
+# ----------------------------------------------------------------------
+# Weekly pages: matchups, parlays, scores
+# ----------------------------------------------------------------------
+
+# Current week's matchups with each pair's lifetime record and extreme games.
 MATCHUP_SQL = text('''
 Select S.*,
 HS.Season as Season_S, HS.Week as Week_S, HS.winningmanager as WinningManager_S, HS.winningpoints as WinningPoints_S,
@@ -42,12 +58,14 @@ Left Join matchuphistory HL On S.LargestPointDifferential = HL.pointdiff and (S.
 Left Join matchuphistory HS On S.SmallestPointDifferential = HS.pointdiff and (S.projectedwinningmanager = HS.winningmanager or S.projectedwinningmanager = HS.losingmanager) and (S.projectedlosingmanager = HS.losingmanager or s.projectedlosingmanager = HS.winningmanager)
 ''')
 
+# Every past game, used to list all meetings between a pair.
 HISTORY_SQL = text('''
 Select season, week, winningmanager, winningpoints, losingmanager, losingpoints, pointdiff
 From matchuphistory
 Order By season, week
 ''')
 
+# Parlay hits and misses per manager for the current season.
 PARLAY_SQL = text('''
 Select manager,
 sum(case when hit = 'Y' then 1 else 0 end) as parlay_hits,
@@ -58,6 +76,7 @@ Group By manager
 Order By parlay_hits desc
 ''')
 
+# Individual parlay bets for the current season.
 PARLAY_BETS_SQL = text('''
 Select season, week, manager, bet, hit
 From transactions.parlays
@@ -65,7 +84,32 @@ Where season = (Select season from vw_current_season)
 Order By week, manager
 ''')
 
-# Hall of Fame / League Lore SQL queries
+# Scores for the most recent completed week.
+WEEKLY_SCORES_SQL = text('''
+WITH current_week AS (
+    SELECT season, week
+    FROM manager_info.currentmatchup
+    ORDER BY season DESC, week DESC
+    LIMIT 1
+), latest_complete AS (
+    SELECT m.season, m.week
+    FROM manager_info.matchups m, current_week c
+    WHERE (m.season, m.week) < (c.season, c.week)
+    GROUP BY m.season, m.week
+    ORDER BY m.season DESC, m.week DESC
+    LIMIT 1
+)
+SELECT m.season, m.week, m.manager_nickname, m.team_name, m.points
+FROM manager_info.matchups m
+JOIN latest_complete w USING (season, week)
+ORDER BY m.points DESC, m.manager_nickname
+''')
+
+
+# ----------------------------------------------------------------------
+# League Lore (Hall of Fame)
+# ----------------------------------------------------------------------
+
 CHAMPIONS_SQL = text('''
 Select season, propername, team_name
 From league_winners
@@ -97,27 +141,12 @@ Order By wins desc
 ''')
 
 PLAYOFF_RECORDS_SQL = text('''
-With playoff_games as (
-  -- Collapse participant rows to one result per actual game before counting.
-  Select season, week, matchup_id,
-    max(manager_nickname) filter (where winner::text = 'true') as winner_nickname,
-    max(manager_nickname) filter (where winner::text = 'false') as loser_nickname
-  From playoffs_matchups
-  Group By season, week, matchup_id
-), playoff_results as (
-  Select winner_nickname as manager_nickname, 'win' as result
-  From playoff_games
-  Where winner_nickname is not null
-  Union All
-  Select loser_nickname as manager_nickname, 'loss' as result
-  From playoff_games
-  Where loser_nickname is not null
-), playoff_records as (
+With playoff_records as (
   Select mm.propername,
-    count(*) filter (where pr.result = 'win') as wins,
-    count(*) filter (where pr.result = 'loss') as losses
-  From playoff_results pr
-  Join manager_map mm on pr.manager_nickname = mm.manager_nickname
+    sum(case when pm.winner = 'true' then 1 else 0 end) as wins,
+    sum(case when pm.winner = 'false' then 1 else 0 end) as losses
+  From playoffs_matchups pm
+  Left Join manager_map mm on pm.manager_guid = mm.manager_guid
   Group By mm.propername
 ), playoff_appearances as (
   Select propername, count(distinct season) as appearances
@@ -163,7 +192,9 @@ Order By total_points DESC
 Limit 10
 ''')
 
-TOP_TEAM_GAMES_SQL = text('''
+# The highest and lowest single-game team scores differ only in sort direction.
+# ROW_NUMBER keeps one row per team per week.
+_TEAM_GAMES_SQL = '''
 Select season, week, manager, team_name, points
 From (
   Select m.season, m.week, mm.propername as manager, m.team_name, m.points,
@@ -172,22 +203,12 @@ From (
   Join manager_map mm ON m.manager_nickname = mm.manager_nickname
 ) t
 Where rn = 1
-Order By points DESC
+Order By points {direction}
 Limit 3
-''')
+'''
 
-BOTTOM_TEAM_GAMES_SQL = text('''
-Select season, week, manager, team_name, points
-From (
-  Select m.season, m.week, mm.propername as manager, m.team_name, m.points,
-         ROW_NUMBER() OVER (PARTITION BY m.season, m.week, m.team_name ORDER BY m.points DESC) as rn
-  From manager_info.matchups m
-  Join manager_map mm ON m.manager_nickname = mm.manager_nickname
-) t
-Where rn = 1
-Order By points ASC
-Limit 3
-''')
+TOP_TEAM_GAMES_SQL = text(_TEAM_GAMES_SQL.format(direction="DESC"))
+BOTTOM_TEAM_GAMES_SQL = text(_TEAM_GAMES_SQL.format(direction="ASC"))
 
 IRON_MAN_SQL = text('''
 Select mm.propername as manager, r.player_name, r.played_position,
@@ -222,30 +243,45 @@ Order By seasons DESC, total_points DESC
 Limit 20
 ''')
 
-WEEKLY_EXTREMES_SQL = text('''
-Select mh.season, mh.week,
-       MAX(mh.pointdiff) as biggest_blowout_diff,
-       MAX(CASE WHEN mh.pointdiff = (SELECT MAX(pointdiff) FROM matchuphistory mh2 WHERE mh2.season = mh.season AND mh2.week = mh.week) 
-             THEN mh.winningmanager END) as bb_winner,
-       MAX(CASE WHEN mh.pointdiff = (SELECT MAX(pointdiff) FROM matchuphistory mh2 WHERE mh2.season = mh.season AND mh2.week = mh.week) 
-             THEN mh.losingmanager END) as bb_loser,
-       MAX(CASE WHEN mh.pointdiff = (SELECT MAX(pointdiff) FROM matchuphistory mh2 WHERE mh2.season = mh.season AND mh2.week = mh.week) 
-             THEN mh.winningpoints END) as bb_wp,
-       MAX(CASE WHEN mh.pointdiff = (SELECT MAX(pointdiff) FROM matchuphistory mh2 WHERE mh2.season = mh.season AND mh2.week = mh.week) 
-             THEN mh.losingpoints END) as bb_lp,
-       MIN(mh.pointdiff) as closest_diff,
-       MAX(CASE WHEN mh.pointdiff = (SELECT MIN(pointdiff) FROM matchuphistory mh2 WHERE mh2.season = mh.season AND mh2.week = mh.week) 
-             THEN mh.winningmanager END) as cg_winner,
-       MAX(CASE WHEN mh.pointdiff = (SELECT MIN(pointdiff) FROM matchuphistory mh2 WHERE mh2.season = mh.season AND mh2.week = mh.week) 
-             THEN mh.losingmanager END) as cg_loser,
-       MAX(CASE WHEN mh.pointdiff = (SELECT MIN(pointdiff) FROM matchuphistory mh2 WHERE mh2.season = mh.season AND mh2.week = mh.week) 
-             THEN mh.winningpoints END) as cg_wp,
-       MAX(CASE WHEN mh.pointdiff = (SELECT MIN(pointdiff) FROM matchuphistory mh2 WHERE mh2.season = mh.season AND mh2.week = mh.week) 
-             THEN mh.losingpoints END) as cg_lp
-From matchuphistory mh
-Group By mh.season, mh.week
-Order By mh.season, mh.week
-''')
+
+# (matchuphistory column, alias suffix) for each detail shown about an extreme game.
+WEEKLY_EXTREME_FIELDS = [
+    ("winningmanager", "winner"),
+    ("losingmanager", "loser"),
+    ("winningpoints", "wp"),
+    ("losingpoints", "lp"),
+]
+
+
+def _weekly_extreme_column(aggregate, matchuphistory_column, alias):
+    """One MAX(CASE ...) column of the per-week extremes query.
+
+    `aggregate` is MAX (biggest blowout) or MIN (closest game); the column picks
+    `matchuphistory_column` from the game whose point difference matches it.
+    """
+    return (
+        f"MAX(CASE WHEN mh.pointdiff = (SELECT {aggregate}(pointdiff) FROM matchuphistory mh2 "
+        f"WHERE mh2.season = mh.season AND mh2.week = mh.week) \n"
+        f"             THEN mh.{matchuphistory_column} END) as {alias}"
+    )
+
+
+def _weekly_extremes_sql():
+    """Per season/week: the biggest blowout (bb_*) and the closest game (cg_*)."""
+    blowout = [_weekly_extreme_column("MAX", col, f"bb_{alias}") for col, alias in WEEKLY_EXTREME_FIELDS]
+    closest = [_weekly_extreme_column("MIN", col, f"cg_{alias}") for col, alias in WEEKLY_EXTREME_FIELDS]
+    columns = (
+        ["MAX(mh.pointdiff) as biggest_blowout_diff"] + blowout
+        + ["MIN(mh.pointdiff) as closest_diff"] + closest
+    )
+    return (
+        "\nSelect mh.season, mh.week,\n       "
+        + ",\n       ".join(columns)
+        + "\nFrom matchuphistory mh\nGroup By mh.season, mh.week\nOrder By mh.season, mh.week\n"
+    )
+
+
+WEEKLY_EXTREMES_SQL = text(_weekly_extremes_sql())
 
 ALL_TIME_EXTREMES_SQL = text('''
 Select 'biggest_blowout' as type,
@@ -280,132 +316,235 @@ Order By h.season, h.rank
 ''')
 
 
-def to_records(df):
-    return json.loads(df.to_json(orient="records"))
+# ----------------------------------------------------------------------
+# Fetching
+# ----------------------------------------------------------------------
+
+def run_query(conn, sql):
+    """Run `sql` and return the rows as a list of JSON-ready dicts."""
+    return json.loads(pd.read_sql(sql, con=conn).to_json(orient="records"))
+
+
+def group_by(records, key_fn):
+    """Group records into {key_fn(record): [records...]}, keeping record order."""
+    groups = {}
+    for record in records:
+        groups.setdefault(key_fn(record), []).append(record)
+    return groups
 
 
 def fetch_matchups(conn):
+    """Current matchups, each with `games`: every past meeting of the pair."""
     df = pd.read_sql(MATCHUP_SQL, con=conn)
     df = df.drop_duplicates(subset=["projectedwinningmanager", "projectedlosingmanager"])
-    matchups = to_records(df)
-    history = to_records(pd.read_sql(HISTORY_SQL, con=conn))
-    by_pair = {}
+    matchups = json.loads(df.to_json(orient="records"))
+
+    # A pair's games are the same whichever manager won, so key on the unordered pair.
+    # Rows are also de-duplicated by (season, week, pair).
     seen = set()
-    for g in history:
-        pair = frozenset((g["winningmanager"], g["losingmanager"]))
-        # Deduplicate by season, week, and manager pair (regardless of winner/loser order)
-        key = (g["season"], g["week"], pair)
-        if key in seen:
-            continue
-        seen.add(key)
-        by_pair.setdefault(pair, []).append(g)
-    for m in matchups:
-        pair = frozenset((m["projectedwinningmanager"], m["projectedlosingmanager"]))
-        m["games"] = by_pair.get(pair, [])
+    unique_games = []
+    for game in run_query(conn, HISTORY_SQL):
+        pair = frozenset((game["winningmanager"], game["losingmanager"]))
+        key = (game["season"], game["week"], pair)
+        if key not in seen:
+            seen.add(key)
+            unique_games.append(game)
+    games_by_pair = group_by(
+        unique_games, lambda g: frozenset((g["winningmanager"], g["losingmanager"]))
+    )
+
+    for matchup in matchups:
+        pair = frozenset((matchup["projectedwinningmanager"], matchup["projectedlosingmanager"]))
+        matchup["games"] = games_by_pair.get(pair, [])
     return matchups
 
 
 def fetch_parlays(conn):
-    parlays = to_records(pd.read_sql(PARLAY_SQL, con=conn))
-    bets = to_records(pd.read_sql(PARLAY_BETS_SQL, con=conn))
-    by_manager = {}
-    for b in bets:
-        by_manager.setdefault(b["manager"], []).append(b)
-    for p in parlays:
-        p["bets"] = by_manager.get(p["manager"], [])
+    """Per-manager parlay totals, each with `bets`: that manager's individual bets."""
+    parlays = run_query(conn, PARLAY_SQL)
+    bets_by_manager = group_by(run_query(conn, PARLAY_BETS_SQL), lambda b: b["manager"])
+    for parlay in parlays:
+        parlay["bets"] = bets_by_manager.get(parlay["manager"], [])
     return parlays
 
 
 def fetch_weekly_scores(conn):
-    sql = text("""
-        WITH current_week AS (
-            SELECT season, week
-            FROM manager_info.currentmatchup
-            ORDER BY season DESC, week DESC
-            LIMIT 1
-        ), latest_complete AS (
-            SELECT m.season, m.week
-            FROM manager_info.matchups m, current_week c
-            WHERE (m.season, m.week) < (c.season, c.week)
-            GROUP BY m.season, m.week
-            ORDER BY m.season DESC, m.week DESC
-            LIMIT 1
-        )
-        SELECT m.season, m.week, m.manager_nickname, m.team_name, m.points
-        FROM manager_info.matchups m
-        JOIN latest_complete w USING (season, week)
-        ORDER BY m.points DESC, m.manager_nickname
-    """)
-    return to_records(pd.read_sql(sql, con=conn))
+    return run_query(conn, WEEKLY_SCORES_SQL)
 
 
-def fetch_champions(conn):
-    return to_records(pd.read_sql(CHAMPIONS_SQL, con=conn))
+# League Lore data, keyed by the name the page script reads from `D`.
+HALL_OF_FAME_QUERIES = {
+    "champions": CHAMPIONS_SQL,
+    "championshipGames": CHAMPIONSHIP_GAMES_SQL,
+    "firstRoundByes": FIRST_ROUND_BYES_SQL,
+    "playoffParticipants": PLAYOFF_PARTICIPANTS_SQL,
+    "allTimeRecords": ALL_TIME_RECORDS_SQL,
+    "playoffRecords": PLAYOFF_RECORDS_SQL,
+    "biggestPlayerGames": BIGGEST_PLAYER_GAME_SQL,
+    "bestPlayerSeasons": BEST_PLAYER_SEASON_SQL,
+    "topTeamGames": TOP_TEAM_GAMES_SQL,
+    "bottomTeamGames": BOTTOM_TEAM_GAMES_SQL,
+    "ironMan": IRON_MAN_SQL,
+    "playerLoyalty": PLAYER_LOYALTY_SQL,
+    "weeklyExtremes": WEEKLY_EXTREMES_SQL,
+    "allTimeExtremes": ALL_TIME_EXTREMES_SQL,
+    "rivalryTrophies": RIVALRY_TROPHIES_SQL,
+    "seasonStandings": SEASON_STANDINGS_SQL,
+}
 
 
-def fetch_championship_games(conn):
-    return to_records(pd.read_sql(CHAMPIONSHIP_GAMES_SQL, con=conn))
+def fetch_hall_of_fame(conn):
+    return {key: run_query(conn, sql) for key, sql in HALL_OF_FAME_QUERIES.items()}
 
 
-def fetch_first_round_byes(conn):
-    return to_records(pd.read_sql(FIRST_ROUND_BYES_SQL, con=conn))
+# ---------------------------------------------------------------- page rendering
+
+@dataclass
+class Page:
+    filename: str
+    nav_label: str
+    title: str
+    description: str
+    subtitle: str
+    script: str  # key into PAGE_SCRIPTS
+    data: dict
 
 
-def fetch_playoff_participants(conn):
-    return to_records(pd.read_sql(PLAYOFF_PARTICIPANTS_SQL, con=conn))
+def nav_html(pages, active_filename):
+    """Navigation links for every page, marking the active one."""
+    links = []
+    for page in pages:
+        current = ' aria-current="page"' if page.filename == active_filename else ""
+        links.append(f'<a href="{page.filename}"{current}>{page.nav_label}</a>')
+    return "".join(links)
 
 
-def fetch_all_time_records(conn):
-    return to_records(pd.read_sql(ALL_TIME_RECORDS_SQL, con=conn))
+def fill_placeholders(template, values):
+    """Replace each __NAME__ in `template` with values["NAME"], in a single pass."""
+    pattern = re.compile("__(" + "|".join(values) + ")__")
+    return pattern.sub(lambda match: values[match.group(1)], template)
 
 
-def fetch_playoff_records(conn):
-    return to_records(pd.read_sql(PLAYOFF_RECORDS_SQL, con=conn))
+def render_page(page, pages, updated):
+    # "</" would end the inline <script> early if it appeared inside the JSON.
+    payload = json.dumps(page.data).replace("</", "<\\/")
+    return fill_placeholders(
+        PAGE_TEMPLATE,
+        {
+            "TITLE": page.title,
+            "DESC": page.description,
+            "H1": page.title,
+            "SUB": page.subtitle,
+            "NAV": nav_html(pages, page.filename),
+            "UPDATED": updated,
+            "STYLE": STYLE_CSS,
+            "THEME_JS": THEME_JS,
+            "COMMON_JS": COMMON_JS,
+            "PAGE_JS": PAGE_SCRIPTS[page.script],
+            "DATA": payload,
+        },
+    )
 
 
-def fetch_biggest_player_games(conn):
-    return to_records(pd.read_sql(BIGGEST_PLAYER_GAME_SQL, con=conn))
+# ---------------------------------------------------------------- page definitions
+
+def to_int(value):
+    return int(value) if value is not None else None
 
 
-def fetch_best_player_seasons(conn):
-    return to_records(pd.read_sql(BEST_PLAYER_SEASON_SQL, con=conn))
+def build_pages(matchups, parlays, weekly_scores, hall_of_fame):
+    season = to_int(matchups[0]["season"]) if matchups else None
+    week = to_int(matchups[0]["week"]) if matchups else None
+    score_week = to_int(weekly_scores[0]["week"]) if weekly_scores else None
+    score_season = to_int(weekly_scores[0]["season"]) if weekly_scores else season
+    season_label = f"{season} season" if season else "This season"
+
+    return [
+        Page(
+            filename="index.html",
+            nav_label="Matchups",
+            title=f"{LEAGUE} - Week {week}" if week else f"{LEAGUE} - Matchups",
+            description="Fantasy football matchups with head-to-head history: all-time series, closest finish, and biggest blowout.",
+            subtitle=f"{season_label}: head-to-head history for every matchup",
+            script="matchups",
+            data={"matchups": matchups},
+        ),
+        Page(
+            filename="scores.html",
+            nav_label="Weekly Scores",
+            title=f"{LEAGUE} - Week {score_week} Scores" if score_week else f"{LEAGUE} - Weekly Scores",
+            description="Every manager's score from the latest completed fantasy football week, with last place responsible for next week's parlay.",
+            subtitle=(
+                f"{score_season} season: Week {score_week} scores"
+                if score_week
+                else "Scores from the latest completed week"
+            ),
+            script="scores",
+            data={"scores": weekly_scores},
+        ),
+        Page(
+            filename="parlays.html",
+            nav_label="Parlays",
+            title=f"{LEAGUE} - Parlays",
+            description="Parlay hits and misses for each manager this fantasy football season.",
+            subtitle=f"{season_label}: hits and misses by manager",
+            script="parlays",
+            data={"parlays": parlays},
+        ),
+        Page(
+            filename="halloffame.html",
+            nav_label="League Lore",
+            title=f"{LEAGUE} - League Lore",
+            description="League champions, playoff history, MVP awards, player loyalty, rivalry trophies, and all-time records.",
+            subtitle="Champions, MVPs, Iron Men, Rivalries & All-Time Records",
+            script="hall_of_fame",
+            data=hall_of_fame,
+        ),
+    ]
 
 
-def fetch_top_team_games(conn):
-    return to_records(pd.read_sql(TOP_TEAM_GAMES_SQL, con=conn))
+# ---------------------------------------------------------------- main
+
+def database_url_from_env():
+    """DATABASE_URL, rewritten so SQLAlchemy uses the psycopg2 driver."""
+    url = os.environ["DATABASE_URL"]
+    for scheme in ("postgres://", "postgresql://"):
+        if url.startswith(scheme):
+            return "postgresql+psycopg2://" + url[len(scheme):]
+    return url
 
 
-def fetch_bottom_team_games(conn):
-    return to_records(pd.read_sql(BOTTOM_TEAM_GAMES_SQL, con=conn))
+def main():
+    engine = create_engine(database_url_from_env())
+    with engine.connect() as conn:
+        matchups = fetch_matchups(conn)
+        parlays = fetch_parlays(conn)
+        weekly_scores = fetch_weekly_scores(conn)
+        hall_of_fame = fetch_hall_of_fame(conn)
+
+    pages = build_pages(matchups, parlays, weekly_scores, hall_of_fame)
+    updated = datetime.now(timezone.utc).strftime("%b %d, %Y")
+
+    OUTPUT_DIR.mkdir(exist_ok=True)
+    for page in pages:
+        (OUTPUT_DIR / page.filename).write_text(render_page(page, pages, updated), encoding="utf-8")
+
+    print(
+        f"Wrote site/index.html ({len(matchups)} matchups), "
+        f"site/scores.html ({len(weekly_scores)} scores), "
+        f"site/parlays.html ({len(parlays)} managers), "
+        f"and site/halloffame.html (League Lore)"
+    )
 
 
-def fetch_iron_man(conn):
-    return to_records(pd.read_sql(IRON_MAN_SQL, con=conn))
+# ======================================================================
+# Front-end assets (embedded so the whole build is one file)
+#
+# __NAME__ markers in PAGE_TEMPLATE are filled in by render_page().
+# These are raw strings, so backslashes in the CSS/JS stay as written.
+# ======================================================================
 
-
-def fetch_player_loyalty(conn):
-    return to_records(pd.read_sql(PLAYER_LOYALTY_SQL, con=conn))
-
-
-def fetch_weekly_extremes(conn):
-    return to_records(pd.read_sql(WEEKLY_EXTREMES_SQL, con=conn))
-
-
-def fetch_all_time_extremes(conn):
-    return to_records(pd.read_sql(ALL_TIME_EXTREMES_SQL, con=conn))
-
-
-def fetch_rivalry_trophies(conn):
-    return to_records(pd.read_sql(RIVALRY_TROPHIES_SQL, con=conn))
-
-
-def fetch_season_standings(conn):
-    return to_records(pd.read_sql(SEASON_STANDINGS_SQL, con=conn))
-
-
-# ---------------------------------------------------------------- page shell
-
-TEMPLATE = """<!doctype html>
+PAGE_TEMPLATE = r"""<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -416,6 +555,40 @@ TEMPLATE = """<!doctype html>
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500&display=swap" rel="stylesheet">
 <style>
+__STYLE__
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>__H1__</h1>
+    <p>__SUB__</p>
+    <div class="header-row">
+      <nav aria-label="Pages">__NAV__</nav>
+      <button class="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode">
+        <span class="sun" aria-hidden="true">☀️</span>
+        <span class="moon" aria-hidden="true">🌙</span>
+      </button>
+    </div>
+  </header>
+  <div id="app"></div>
+  <footer>Updated __UPDATED__</footer>
+</main>
+<script>
+__THEME_JS__
+
+const D = __DATA__;
+
+__COMMON_JS__
+
+__PAGE_JS__
+</script>
+</body>
+</html>
+"""
+
+STYLE_CSS = r"""
+/* ===== DESIGN TOKENS (light default, dark via OS preference or data-theme) ===== */
 :root {
   --paper: #eef1f4; --ink: #14213d; --muted: #5b6679; --rule: #cfd6df;
   --turf: #2e6b4f; --gold: #d9a21b;
@@ -435,6 +608,7 @@ html[data-theme="dark"] {
   --paper: #0f1726; --ink: #e8edf4; --muted: #94a1b6; --rule: #26324a; --turf: #4c9b76; --gold: #e8b73a;
 }
 
+/* ===== BASE LAYOUT ===== */
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.5 var(--body); }
 main { max-width: 880px; margin: 0 auto; padding: 48px 20px 72px; }
@@ -447,7 +621,7 @@ nav a { color: var(--muted); text-decoration: none; padding-bottom: 2px; border-
 nav a:hover { color: var(--ink); }
 nav a[aria-current] { color: var(--ink); border-bottom-color: var(--turf); }
 
-/* Theme toggle button */
+/* ===== THEME TOGGLE ===== */
 .theme-toggle {
   background: none;
   border: 1px solid var(--rule);
@@ -479,17 +653,8 @@ html[data-theme="light"] .theme-toggle .moon { display: none; }
 html[data-theme="dark"] .theme-toggle .sun { display: none; }
 html[data-theme="dark"] .theme-toggle .moon { display: inline; }
 
+/* ===== MATCHUPS PAGE ===== */
 .matchup { padding: 32px 0; border-bottom: 1px solid var(--rule); }
-.score-callout { margin: 24px 0; padding: 18px 20px; border-left: 5px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, var(--paper)); }
-.score-callout h2 { margin: 0 0 4px; font: 700 28px/1.1 var(--display); }
-.score-callout p { margin: 4px 0; }
-.score-table { width: 100%; border-collapse: collapse; margin-top: 16px; }
-.score-table th, .score-table td { padding: 12px 10px; text-align: left; border-bottom: 1px solid var(--rule); }
-.score-table th { color: var(--muted); font-size: 14px; font-weight: 500; }
-.score-table .points { text-align: right; font-variant-numeric: tabular-nums; }
-.score-table .lowest { background: color-mix(in srgb, var(--gold) 12%, var(--paper)); font-weight: 500; }
-.score-table .lowest .points { color: var(--turf); }
-.score-badge { display: inline-block; margin-left: 8px; color: var(--turf); font-size: 13px; font-weight: 500; }
 .teams { display: grid; grid-template-columns: 1fr auto 1fr; gap: 16px; align-items: baseline; }
 .name { font: 700 clamp(28px, 6vw, 40px)/1.05 var(--display); overflow-wrap: anywhere; }
 .teams .b { text-align: right; }
@@ -508,6 +673,8 @@ html[data-theme="dark"] .theme-toggle .moon { display: inline; }
 .game p { margin: 0; font-size: 15px; }
 .game .when { color: var(--muted); }
 .first, .empty { margin: 16px 0 0; color: var(--muted); }
+
+/* ===== PARLAYS PAGE ===== */
 .prow { display: grid; grid-template-columns: 56px 1fr; gap: 12px; padding: 22px 0; border-bottom: 1px solid var(--rule); }
 .rank { font: 700 44px/1 var(--display); color: var(--gold); }
 .prow .name { font-size: clamp(26px, 5vw, 34px); }
@@ -524,6 +691,18 @@ html[data-theme="dark"] .theme-toggle .moon { display: inline; }
 .res { font-weight: 500; }
 .res.hit { color: var(--turf); }
 .res.miss, .res.pending { color: var(--muted); }
+
+/* ===== SCORES PAGE ===== */
+.score-callout { margin: 24px 0; padding: 18px 20px; border-left: 5px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, var(--paper)); }
+.score-callout h2 { margin: 0 0 4px; font: 700 28px/1.1 var(--display); }
+.score-callout p { margin: 4px 0; }
+.score-table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+.score-table th, .score-table td { padding: 12px 10px; text-align: left; border-bottom: 1px solid var(--rule); }
+.score-table th { color: var(--muted); font-size: 14px; font-weight: 500; }
+.score-table .points { text-align: right; font-variant-numeric: tabular-nums; }
+.score-table .lowest { background: color-mix(in srgb, var(--gold) 12%, var(--paper)); font-weight: 500; }
+.score-table .lowest .points { color: var(--turf); }
+.score-badge { display: inline-block; margin-left: 8px; color: var(--turf); font-size: 13px; font-weight: 500; }
 
 /* ===== LEAGUE LORE / HALL OF FAME STYLES ===== */
 .section { margin-top: 56px; }
@@ -670,25 +849,9 @@ html[data-theme="dark"] .theme-toggle .moon { display: inline; }
   .teams .b { text-align: left; }
   .ledger { grid-template-columns: 1fr; gap: 20px; }
 }
-</style>
-</head>
-<body>
-<main>
-  <header>
-    <h1>__H1__</h1>
-    <p>__SUB__</p>
-    <div class="header-row">
-      <nav aria-label="Pages">__NAV__</nav>
-      <button class="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode">
-        <span class="sun" aria-hidden="true">☀️</span>
-        <span class="moon" aria-hidden="true">🌙</span>
-      </button>
-    </div>
-  </header>
-  <div id="app"></div>
-  <footer>Updated __UPDATED__</footer>
-</main>
-<script>
+"""
+
+THEME_JS = r"""
 /* Attach the theme control before page rendering code runs, and tolerate
    browsers that block localStorage (such as some file:// contexts). */
 (function() {
@@ -710,810 +873,727 @@ html[data-theme="dark"] .theme-toggle .moon { display: inline; }
     if (!readSaved()) root.setAttribute('data-theme', event.matches ? 'dark' : 'light');
   });
 })();
-
-const D = __DATA__;
-const $ = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
-const pts = n => String(Number(Number(n).toFixed(2)));
-const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
-const app = document.getElementById("app");
-__SCRIPT__
-
-</script>
-</body>
-</html>
 """
 
-MATCHUPS_JS = """
-function game(label, diff, winner, loser, wp, lp, wk, season) {
-  const g = $("div", "game");
-  g.append(
-    $("h4", null, label),
-    $("div", "margin", pts(diff)),
-    $("p", null, winner + " beat " + loser + " " + pts(wp) + " to " + pts(lp)),
-    $("p", "when", "Week " + wk + ", " + season + " season")
-  );
-  return g;
+COMMON_JS = r"""
+// Helpers shared by every page. Each page script is appended after this file
+// and renders into #app using the data object `D` declared just before it.
+
+const app = document.getElementById("app");
+
+/** Create an element: $(tag, className?, textContent?). */
+const $ = (tag, cls, txt) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (txt != null) e.textContent = txt;
+  return e;
+};
+
+/** Format a point total, dropping trailing zeros (12.50 -> "12.5"). */
+const pts = n => String(Number(Number(n).toFixed(2)));
+
+/** "1 hit" / "2 hits". */
+const plural = (n, one, many) => n + " " + (n === 1 ? one : many);
+
+/** True when `rows` is a non-empty array. */
+const hasRows = rows => Boolean(rows && rows.length);
+
+/** Group rows into { [row[key]]: [rows...] }, preserving row order. */
+function groupBy(rows, key) {
+  const groups = {};
+  rows.forEach(row => {
+    if (!groups[row[key]]) groups[row[key]] = [];
+    groups[row[key]].push(row);
+  });
+  return groups;
 }
 
-function matchup(m) {
-  const A = m.projectedwinningmanager, B = m.projectedlosingmanager;
-  const el = $("article", "matchup");
+/** The keys of a groupBy() result, newest season first. */
+const newestFirst = groups => Object.keys(groups).sort((a, b) => b - a);
 
-  const teams = $("div", "teams");
-  const a = $("div", "name", A);
-  a.append($("span", "tag", "Projected winner"));
-  teams.append(a, $("div", "vs", "vs"), $("div", "name b", B));
-  el.append(teams);
-
-  if (m.season_s == null) {
-    el.append($("p", "first", "First meeting. These two have not played each other before."));
-    return el;
-  }
-
-  const w = m.lifetimewins, l = m.lifetimelosses;
-  const series = $("div", "series");
+/**
+ * Two-segment proportional bar (e.g. wins vs losses). Segments are sized with
+ * flex; an empty bar renders a neutral placeholder. With skipZero, a segment
+ * whose count is 0 is omitted instead of rendered with zero width.
+ */
+function resultBar(aCount, bCount, { skipZero = false } = {}) {
   const bar = $("div", "bar");
-  if (w + l === 0) {
+  if (aCount + bCount === 0) {
     bar.append($("span", "none"));
-  } else {
-    const sa = $("span", "a"); sa.style.flex = w;
-    const sb = $("span", "b"); sb.style.flex = l;
-    bar.append(sa, sb);
+    return bar;
   }
-  const line = w > l ? A + " leads the series " + w + "–" + l
-             : l > w ? B + " leads the series " + l + "–" + w
-             : "Series tied " + w + "–" + l;
-  series.append(bar, $("p", null, line));
-  el.append(series);
+  [["a", aCount], ["b", bCount]].forEach(([cls, count]) => {
+    if (skipZero && count <= 0) return;
+    const segment = $("span", cls);
+    segment.style.flex = count;
+    bar.append(segment);
+  });
+  return bar;
+}
 
-  const ledger = $("div", "ledger");
-  ledger.append(
-    game("Closest finish", m.smallestpointdifferential, m.winningmanager_s, m.losingmanager_s,
-         m.winningpoints_s, m.losingpoints_s, m.week_s, m.season_s),
-    game("Biggest blowout", m.largestpointdifferential, m.winningmanager_l, m.losingmanager_l,
-         m.winningpoints_l, m.losingpoints_l, m.week_l, m.season_l)
+/**
+ * Collapsible list: a <details> with a summary line and one <li> per row.
+ * `cellsFor(row)` returns the elements that go inside each <li>.
+ */
+function collapsibleList(summaryText, listClass, rows, cellsFor) {
+  const details = $("details", "bets");
+  details.append($("summary", null, summaryText));
+  const list = $("ul", listClass);
+  rows.forEach(row => {
+    const li = $("li");
+    li.append(...cellsFor(row));
+    list.append(li);
+  });
+  details.append(list);
+  return details;
+}
+"""
+
+PAGE_SCRIPTS = {
+    "matchups": r"""
+// Matchups page: head-to-head history for each of the current week's matchups.
+
+/** One "closest finish" / "biggest blowout" card. */
+function gameCard(label, diff, winner, loser, winnerPoints, loserPoints, week, season) {
+  const card = $("div", "game");
+  card.append(
+    $("h4", null, label),
+    $("div", "margin", pts(diff)),
+    $("p", null, winner + " beat " + loser + " " + pts(winnerPoints) + " to " + pts(loserPoints)),
+    $("p", "when", "Week " + week + ", " + season + " season")
   );
-  el.append(ledger);
+  return card;
+}
+
+function teamsHeader(projectedWinner, projectedLoser) {
+  const teams = $("div", "teams");
+  const winner = $("div", "name", projectedWinner);
+  winner.append($("span", "tag", "Projected winner"));
+  teams.append(winner, $("div", "vs", "vs"), $("div", "name b", projectedLoser));
+  return teams;
+}
+
+/** Lifetime series bar plus a one-line summary of who leads. */
+function seriesBlock(winnerName, loserName, wins, losses) {
+  const summary = wins > losses ? winnerName + " leads the series " + wins + "–" + losses
+                : losses > wins ? loserName + " leads the series " + losses + "–" + wins
+                : "Series tied " + wins + "–" + losses;
+  const series = $("div", "series");
+  series.append(resultBar(wins, losses), $("p", null, summary));
+  return series;
+}
+
+function ledgerBlock(m) {
+  const block = $("div", "ledger");
+  block.append(
+    gameCard("Closest finish", m.smallestpointdifferential, m.winningmanager_s, m.losingmanager_s,
+             m.winningpoints_s, m.losingpoints_s, m.week_s, m.season_s),
+    gameCard("Biggest blowout", m.largestpointdifferential, m.winningmanager_l, m.losingmanager_l,
+             m.winningpoints_l, m.losingpoints_l, m.week_l, m.season_l)
+  );
+  return block;
+}
+
+function meetingCells(game) {
+  return [
+    $("span", "wk", game.season + " Wk " + game.week),
+    $("span", "bet", game.winningmanager + " beat " + game.losingmanager + " " +
+                     pts(game.winningpoints) + " to " + pts(game.losingpoints)),
+    $("span", "res", pts(game.pointdiff))
+  ];
+}
+
+function matchupCard(m) {
+  const card = $("article", "matchup");
+  card.append(teamsHeader(m.projectedwinningmanager, m.projectedlosingmanager));
+
+  // season_s is null when the two managers have never met.
+  if (m.season_s == null) {
+    card.append($("p", "first", "First meeting. These two have not played each other before."));
+    return card;
+  }
+
+  card.append(
+    seriesBlock(m.projectedwinningmanager, m.projectedlosingmanager, m.lifetimewins, m.lifetimelosses),
+    ledgerBlock(m)
+  );
 
   const games = m.games || [];
   if (games.length > 0) {
-    const d = $("details", "bets");
-    d.append($("summary", null, "All meetings (" + games.length + ")"));
-    const list = $("ul", "betlist games");
-    games.forEach(g => {
-      const li = $("li");
-      li.append(
-        $("span", "wk", g.season + " Wk " + g.week),
-        $("span", "bet", g.winningmanager + " beat " + g.losingmanager + " " + pts(g.winningpoints) + " to " + pts(g.losingpoints)),
-        $("span", "res", pts(g.pointdiff))
-      );
-      list.append(li);
-    });
-    d.append(list);
-    el.append(d);
+    card.append(collapsibleList("All meetings (" + games.length + ")", "betlist games", games, meetingCells));
   }
-  return el;
+  return card;
 }
 
 if (D.matchups.length === 0) {
   app.append($("p", "empty", "No matchups yet. This page fills in once the current week's matchups are in the database."));
 } else {
-  D.matchups.forEach(m => app.append(matchup(m)));
+  D.matchups.forEach(m => app.append(matchupCard(m)));
 }
-"""
+""",
+    "parlays": r"""
+// Parlays page: this season's parlay hits and misses for each manager.
 
-PARLAYS_JS = """
+const HIT_LABELS = { hit: "Hit", miss: "Miss", pending: "Pending" };
+
+/** Bet outcome from the `hit` column: "Y" = hit, "N" = miss, anything else pending. */
+const betOutcome = hit => hit === "Y" ? "hit" : hit === "N" ? "miss" : "pending";
+
+function hitRateSummary(hits, misses) {
+  const total = hits + misses;
+  if (total === 0) return "No settled parlays";
+  return plural(hits, "hit", "hits") + ", " + plural(misses, "miss", "misses") +
+         " (" + Math.round(100 * hits / total) + "% hit rate)";
+}
+
+function betCells(bet) {
+  const outcome = betOutcome(bet.hit);
+  return [
+    $("span", "wk", bet.week == null ? "" : "Wk " + bet.week),
+    $("span", "bet", bet.bet),
+    $("span", "res " + outcome, HIT_LABELS[outcome])
+  ];
+}
+
+/** Bar scaled so the manager with the most parlays fills the row (minimum 8% wide). */
+function parlayTrack(hits, misses, mostParlays) {
+  const track = $("div", "track");
+  track.style.width = Math.max(8, 100 * (hits + misses) / mostParlays) + "%";
+  track.append(resultBar(hits, misses, { skipZero: true }));
+  return track;
+}
+
+function parlayRow(r, rank, mostParlays) {
+  const who = $("div", "who");
+  who.append(
+    $("div", "name", r.manager),
+    parlayTrack(r.parlay_hits, r.parlay_misses, mostParlays),
+    $("p", null, hitRateSummary(r.parlay_hits, r.parlay_misses))
+  );
+
+  const bets = r.bets || [];
+  if (bets.length > 0) {
+    who.append(collapsibleList("This season's parlays (" + bets.length + ")", "betlist", bets, betCells));
+  }
+
+  const row = $("article", "prow");
+  row.append($("div", "rank", rank), who);
+  return row;
+}
+
 const rows = D.parlays;
 if (rows.length === 0) {
   app.append($("p", "empty", "No parlays recorded this season yet."));
 } else {
-  const most = Math.max(1, ...rows.map(r => r.parlay_hits + r.parlay_misses));
-  let rank = 0, prev = null;
+  const mostParlays = Math.max(1, ...rows.map(r => r.parlay_hits + r.parlay_misses));
+
+  // Rows arrive sorted by hits; managers with equal hits share a rank.
+  let rank = 0, previousHits = null;
   rows.forEach((r, i) => {
-    if (r.parlay_hits !== prev) { rank = i + 1; prev = r.parlay_hits; }
-    const h = r.parlay_hits, m = r.parlay_misses, total = h + m;
-
-    const row = $("article", "prow");
-    const who = $("div", "who");
-    who.append($("div", "name", r.manager));
-
-    const track = $("div", "track");
-    track.style.width = Math.max(8, 100 * total / most) + "%";
-    const bar = $("div", "bar");
-    if (total === 0) {
-      bar.append($("span", "none"));
-    } else {
-      if (h > 0) { const s = $("span", "a"); s.style.flex = h; bar.append(s); }
-      if (m > 0) { const s = $("span", "b"); s.style.flex = m; bar.append(s); }
+    if (r.parlay_hits !== previousHits) {
+      rank = i + 1;
+      previousHits = r.parlay_hits;
     }
-    track.append(bar);
-
-    const summary = total === 0
-      ? "No settled parlays"
-      : plural(h, "hit", "hits") + ", " + plural(m, "miss", "misses") + " (" + Math.round(100 * h / total) + "% hit rate)";
-    who.append(track, $("p", null, summary));
-
-    const bets = r.bets || [];
-    if (bets.length > 0) {
-      const d = $("details", "bets");
-      d.append($("summary", null, "This season's parlays (" + bets.length + ")"));
-      const list = $("ul", "betlist");
-      bets.forEach(b => {
-        const res = b.hit === "Y" ? "hit" : b.hit === "N" ? "miss" : "pending";
-        const li = $("li");
-        li.append(
-          $("span", "wk", b.week == null ? "" : "Wk " + b.week),
-          $("span", "bet", b.bet),
-          $("span", "res " + res, res === "hit" ? "Hit" : res === "miss" ? "Miss" : "Pending")
-        );
-        list.append(li);
-      });
-      d.append(list);
-      who.append(d);
-    }
-
-    row.append($("div", "rank", rank), who);
-    app.append(row);
+    app.append(parlayRow(r, rank, mostParlays));
   });
 }
-"""
+""",
+    "scores": r"""
+// Scores page: every manager's score from the latest completed week.
 
-SCORES_JS = """
-const rows = D.scores;
-if (rows.length === 0) {
-  app.append($("p", "empty", "No completed weekly scores are available yet."));
-} else {
-  const week = rows[0].week, season = rows[0].season;
-  const lowest = Math.min(...rows.map(r => Number(r.points)));
-  const lastPlace = rows.filter(r => Number(r.points) === lowest);
+/** Banner naming whoever scored lowest (ties included) and owes next week's parlay. */
+function lastPlaceCallout(week, season, lastPlace) {
   const callout = $("section", "score-callout");
   callout.append($("h2", null, "Last place — Week " + week + " (" + season + ")"));
   callout.append($("p", null, "Responsible for next week's parlay"));
   lastPlace.forEach(r => callout.append($("p", null,
     r.manager_nickname + " — " + pts(r.points) + " points")));
-  app.append(callout);
+  return callout;
+}
 
-  const table = $("table", "score-table");
-  const head = $("thead"), header = $("tr");
+function scoreTableHeader() {
+  const header = $("tr");
   ["Manager", "Team", "Points"].forEach((label, index) => {
     const th = $("th", index === 2 ? "points" : null, label);
     th.scope = "col";
     header.append(th);
   });
+  const head = $("thead");
   head.append(header);
+  return head;
+}
+
+function scoreTableRow(r, isLastPlace) {
+  const row = $("tr", isLastPlace ? "lowest" : null);
+  const score = $("td", "points", pts(r.points));
+  if (isLastPlace) score.append($("span", "score-badge", "Responsible for next week's parlay"));
+  row.append(
+    $("td", null, r.manager_nickname || "Unknown manager"),
+    $("td", null, r.team_name || ""),
+    score
+  );
+  return row;
+}
+
+const rows = D.scores;
+if (rows.length === 0) {
+  app.append($("p", "empty", "No completed weekly scores are available yet."));
+} else {
+  const { week, season } = rows[0];
+  const lowest = Math.min(...rows.map(r => Number(r.points)));
+  const isLastPlace = r => Number(r.points) === lowest;
+
+  app.append(lastPlaceCallout(week, season, rows.filter(isLastPlace)));
+
   const body = $("tbody");
-  rows.forEach(r => {
-    const isLast = Number(r.points) === lowest;
-    const row = $("tr", isLast ? "lowest" : null);
-    const score = $("td", "points", pts(r.points));
-    if (isLast) score.append($("span", "score-badge", "Responsible for next week's parlay"));
-    row.append(
-      $("td", null, r.manager_nickname || "Unknown manager"),
-      $("td", null, r.team_name || ""),
-      score
-    );
-    body.append(row);
-  });
-  table.append(head, body);
+  rows.forEach(r => body.append(scoreTableRow(r, isLastPlace(r))));
+  const table = $("table", "score-table");
+  table.append(scoreTableHeader(), body);
   app.append(table);
 }
-"""
+""",
+    "hall_of_fame": r"""
+// League Lore (Hall of Fame) page: champions, playoff history, awards and records.
+//
+// Each section is its own render function that reads one key of `D` and does
+// nothing when that data is empty. The calls at the bottom set the page order.
 
-HALL_OF_FAME_JS = """
-/* ============================================================
-   LEAGUE CHAMPIONS
-============================================================ */
-if (D.champions && D.champions.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🏆 League Champions"));
-  D.champions.forEach(c => {
-    const card = $("div", "champion");
-    card.innerHTML = `
-      <div class="season">${c.season}</div>
-      <div class="info">
-        <div class="name">${c.propername} <span class="trophy">🏆</span></div>
-        <div class="team">${c.team_name}</div>
-      </div>
-    `;
-    sec.append(card);
-  });
-  app.append(sec);
+// ---------------------------------------------------------------- helpers
+
+/** Append a titled <section> to the page; skipped when `rows` is empty. */
+function addSection(title, rows, fill) {
+  if (!hasRows(rows)) return;
+  const section = $("section", "section");
+  section.append($("h2", null, title));
+  fill(section, rows);
+  app.append(section);
 }
 
-/* ============================================================
-   CHAMPIONSHIP GAMES
-============================================================ */
-if (D.championshipGames && D.championshipGames.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🏈 Championship Games"));
-  const bySeason = {};
-  D.championshipGames.forEach(g => {
-    if (!bySeason[g.season]) bySeason[g.season] = [];
-    bySeason[g.season].push(g);
-  });
-  Object.keys(bySeason).sort((a,b) => b-a).forEach(season => {
-    const games = bySeason[season];
-    sec.append($("h3", null, season + " Season"));
-    games.forEach(g => {
-      const winner = g.winner === "true" ? g : games.find(x => x !== g && x.winner === "true");
-      const loser = g.winner === "false" ? g : games.find(x => x !== g && x.winner === "false");
-      if (!winner || !loser) return;
-      const row = $("div", "championship-game");
-      row.innerHTML = `
-        <div class="team winner">
-          <div class="name">${winner.propername} <span class="trophy">🏆</span></div>
-          <div class="score">${pts(winner.points)} pts</div>
-          <div class="record">${winner.team_name}</div>
-        </div>
-        <div class="vs">vs</div>
-        <div class="team">
-          <div class="name">${loser.propername} <span class="trophy-runner">🥈</span></div>
-          <div class="score">${pts(loser.points)} pts</div>
-          <div class="record">${loser.team_name}</div>
-        </div>
-      `;
-      sec.append(row);
-    });
-  });
-  app.append(sec);
-}
+/** A <td> with an optional class. */
+const cell = (cls, value) => `<td${cls ? ` class="${cls}"` : ""}>${value}</td>`;
 
-/* ============================================================
-   REGULAR SEASON CHAMPIONS (1st Round Byes)
-============================================================ */
-if (D.firstRoundByes && D.firstRoundByes.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🥇 Regular Season Champions (1st-Round Byes)"));
-  const table = $("table", "award-table");
-  table.innerHTML = `
-    <thead><tr>
-      <th>#</th><th>Season</th><th>Manager</th><th>Record</th><th>Points For</th><th>Seed</th>
-    </tr></thead>
-  `;
+/**
+ * A table with a header row and one body row per entry.
+ * `cellsFor(row, index)` returns the row's <td> markup; `rowClass(row)` is optional.
+ */
+function dataTable(className, headers, rows, cellsFor, rowClass = () => null) {
+  const table = $("table", className);
+  table.innerHTML = `<thead><tr>${headers.map(h => `<th>${h}</th>`).join("")}</tr></thead>`;
   const body = $("tbody");
-  D.firstRoundByes.forEach(b => {
-    const row = $("tr", "bye");
-    row.innerHTML = `
-      <td class="rank">${b.rank}</td>
-      <td class="season">${b.season}</td>
-      <td class="name">${b.propername}</td>
-      <td>${b.wins}-${b.losses}</td>
-      <td class="points">${pts(b.points_for)}</td>
-      <td>#${b.rank}</td>
-    `;
-    body.append(row);
+  rows.forEach((row, index) => {
+    const tr = $("tr", rowClass(row));
+    tr.innerHTML = cellsFor(row, index);
+    body.append(tr);
   });
   table.append(body);
-  sec.append(table);
-  app.append(sec);
+  return table;
 }
 
-/* ============================================================
-   PLAYOFF APPEARANCES BY SEASON
-============================================================ */
-if (D.playoffParticipants && D.playoffParticipants.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "📋 Playoff Appearances by Season"));
-  const bySeason = {};
-  D.playoffParticipants.forEach(p => {
-    if (!bySeason[p.season]) bySeason[p.season] = [];
-    bySeason[p.season].push(p);
-  });
-  Object.keys(bySeason).sort((a,b) => b-a).forEach(season => {
-    const participants = bySeason[season].sort((a,b) => a.rank - b.rank);
-    const details = $("details", "accordion");
-    details.innerHTML = `<summary>${season} Season (${participants.length} teams)</summary>`;
-    const list = $("ul", "accordion-list");
-    participants.forEach(p => {
-      const isBye = p.rank <= 2;
-      const isChamp = p.rank === 1;
-      const li = $("li");
-      li.innerHTML = `
-        <span class="seed">#${p.rank}${isBye ? ' (bye)' : ''}</span>
-        <span class="participants">
-          <span class="participant${isBye ? ' bye' : ''}${isChamp ? ' champ' : ''}">
-            ${p.propername} (${p.wins}-${p.losses})
-          </span>
-        </span>
-      `;
-      list.append(li);
-    });
-    details.append(list);
-    sec.append(details);
-  });
-  app.append(sec);
-}
-
-/* ============================================================
-   ALL-TIME RECORDS (REGULAR SEASON)
-============================================================ */
-if (D.allTimeRecords && D.allTimeRecords.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "📊 All-Time Records (Regular Season)"));
-  D.allTimeRecords.forEach((r, i) => {
-    const row = $("div", "record-row");
-    row.innerHTML = `
-      <div class="rank">${i + 1}</div>
-      <div class="name">${r.propername}</div>
-      <div class="stats">
-        <div class="stat"><span class="stat-label">W</span><span class="stat-value">${r.wins}</span></div>
-        <div class="stat"><span class="stat-label">L</span><span class="stat-value">${r.losses}</span></div>
-        <div class="stat"><span class="stat-label">PCT</span><span class="stat-value pct">${Number(r.win_percentage).toFixed(3)}</span></div>
-      </div>
-    `;
-    sec.append(row);
-  });
-  app.append(sec);
-}
-
-/* ============================================================
-   PLAYOFF RECORDS
-============================================================ */
-if (D.playoffRecords && D.playoffRecords.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "⚔️ All-Time Playoff Records"));
-  D.playoffRecords.forEach((r, i) => {
-    const row = $("div", "record-row");
-    row.innerHTML = `
-      <div class="rank">${i + 1}</div>
-      <div class="name">${r.propername}</div>
-      <div class="stats">
-        <div class="stat"><span class="stat-label">W</span><span class="stat-value">${r.wins}</span></div>
-        <div class="stat"><span class="stat-label">L</span><span class="stat-value">${r.losses}</span></div>
-        <div class="stat"><span class="stat-label">Apps</span><span class="stat-value">${r.appearances}</span></div>
-        <div class="stat"><span class="stat-label">Chips</span><span class="stat-value">${r.championships}</span></div>
-      </div>
-    `;
-    sec.append(row);
-  });
-  app.append(sec);
-}
-
-/* ============================================================
-   MVP AWARDS
-============================================================ */
-if (D.biggestPlayerGames && D.biggestPlayerGames.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "⚡ MVP Awards"));
-  
-  sec.append($("h3", null, "Biggest Single-Game Player Performances"));
-  let table = $("table", "award-table");
-  table.innerHTML = `
-    <thead><tr>
-      <th>#</th><th>Season</th><th>Week</th><th>Manager</th><th>Player</th><th>Pos</th><th>Points</th>
-    </tr></thead>
-  `;
-  let body = $("tbody");
-  D.biggestPlayerGames.forEach((g, i) => {
-    const row = $("tr");
-    row.innerHTML = `
-      <td class="rank">${i + 1}</td>
-      <td class="season">${g.season}</td>
-      <td class="season">Wk ${g.week}</td>
-      <td class="name">${g.manager}</td>
-      <td class="player">${g.player_name}</td>
-      <td class="pos">${g.played_position}</td>
-      <td class="points">${pts(g.points)}</td>
-    `;
-    body.append(row);
-  });
-  table.append(body);
-  sec.append(table);
-
-  if (D.bestPlayerSeasons && D.bestPlayerSeasons.length) {
-    sec.append($("h3", null, "Best Player Seasons (Total Points)"));
-    table = $("table", "award-table");
-    table.innerHTML = `
-      <thead><tr>
-        <th>#</th><th>Season</th><th>Manager</th><th>Player</th><th>Pos</th><th>Games</th><th>Total Pts</th>
-      </tr></thead>
-    `;
-    body = $("tbody");
-    D.bestPlayerSeasons.forEach((s, i) => {
-      const row = $("tr");
-      row.innerHTML = `
-        <td class="rank">${i + 1}</td>
-        <td class="season">${s.season}</td>
-        <td class="name">${s.manager}</td>
-        <td class="player">${s.player_name}</td>
-        <td class="pos">${s.played_position}</td>
-        <td>${s.games_played}</td>
-        <td class="points">${pts(s.total_points)}</td>
-      `;
-      body.append(row);
-    });
-    table.append(body);
-    sec.append(table);
-  }
-
-  if (D.topTeamGames && D.topTeamGames.length) {
-    sec.append($("h3", null, "🏅 Highest Team Scores (Single Game)"));
-    table = $("table", "award-table");
-    table.innerHTML = `
-      <thead><tr>
-        <th>#</th><th>Season</th><th>Week</th><th>Manager</th><th>Team</th><th>Points</th>
-      </tr></thead
-    `;
-    body = $("tbody");
-    D.topTeamGames.forEach((g, i) => {
-      const row = $("tr");
-      row.innerHTML = `
-        <td class="rank">${i + 1}</td>
-        <td class="season">${g.season}</td>
-        <td class="season">Wk ${g.week}</td>
-        <td class="name">${g.manager}</td>
-        <td>${g.team_name}</td>
-        <td class="points">${pts(g.points)}</td>
-      `;
-      body.append(row);
-    });
-    table.append(body);
-    sec.append(table);
-  }
-
-  if (D.bottomTeamGames && D.bottomTeamGames.length) {
-    sec.append($("h3", null, "💀 Lowest Team Scores (Single Game)"));
-    table = $("table", "award-table");
-    table.innerHTML = `
-      <thead><tr>
-        <th>#</th><th>Season</th><th>Week</th><th>Manager</th><th>Team</th><th>Points</th>
-      </tr></thead
-    `;
-    body = $("tbody");
-    D.bottomTeamGames.forEach((g, i) => {
-      const row = $("tr");
-      row.innerHTML = `
-        <td class="rank">${i + 1}</td>
-        <td class="season">${g.season}</td>
-        <td class="season">Wk ${g.week}</td>
-        <td class="name">${g.manager}</td>
-        <td>${g.team_name}</td>
-        <td class="points">${pts(g.points)}</td>
-      `;
-      body.append(row);
-    });
-    table.append(body);
-    sec.append(table);
-  }
-
-  app.append(sec);
-}
-
-/* ============================================================
-   IRON MAN AWARD
-============================================================ */
-if (D.ironMan && D.ironMan.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🛡️ Iron Man Award (Most Games Started)"));
-  const list = $("div", "ironman-list");
-  D.ironMan.forEach((p, i) => {
-    const item = $("div", "ironman-item");
-    item.innerHTML = `
-      <div class="rank">${i + 1}</div>
-      <div class="info">
-        <div class="player">${p.player_name}</div>
-        <div class="meta">${p.manager} • ${p.played_position} • ${p.first_season}–${p.last_season}</div>
-      </div>
-      <div class="games">${p.games_started}</div>
-    `;
-    list.append(item);
-  });
-  sec.append(list);
-  app.append(sec);
-}
-
-/* ============================================================
-   PLAYER LOYALTY (Same Manager, Multiple Seasons)
-============================================================ */
-if (D.playerLoyalty && D.playerLoyalty.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🤝 Player Loyalty (Same Manager, 2+ Seasons)"));
-  const grid = $("div", "loyalty-grid");
-  D.playerLoyalty.forEach(p => {
-    const card = $("div", "loyalty-card");
-    card.innerHTML = `
-      <div class="player-name">${p.player_name} <span class="badge turf">${p.seasons} Seasons</span></div>
-      <div class="player-meta">${p.manager} • ${p.played_position} • ${p.first_season}–${p.last_season}</div>
-      <div class="stat-row">
-        <span class="stat-label">Games</span>
-        <span class="stat-value">${p.total_games}</span>
-      </div>
-      <div class="stat-row">
-        <span class="stat-label">Total Pts</span>
-        <span class="stat-value">${pts(p.total_points)}</span>
-      </div>
-      <div class="stat-row">
-        <span class="stat-label">Avg/Game</span>
-        <span class="stat-value">${pts(p.avg_points)}</span>
-      </div>
-    `;
-    grid.append(card);
-  });
-  sec.append(grid);
-  app.append(sec);
-}
-
-
-
-/* ============================================================
-   ALL-TIME EXTREMES
-============================================================ */
-if (D.allTimeExtremes && D.allTimeExtremes.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🌍 All-Time League Extremes"));
-  const grid = $("div", "alltime-extreme");
-  D.allTimeExtremes.forEach(e => {
-    const isBlowout = e.type === "biggest_blowout";
-    const card = $("div", "alltime-card" + (isBlowout ? " blowout" : " closest"));
-    card.innerHTML = `
-      <div class="icon">${isBlowout ? "💥" : "📏"}</div>
-      <div class="title">${isBlowout ? "Biggest Blowout" : "Closest Game"}</div>
-      <div class="matchup">${e.winningmanager} def. ${e.losingmanager}</div>
-      <div class="score">${pts(e.winningpoints)} – ${pts(e.losingpoints)}</div>
-      <div class="diff">${pts(e.pointdiff)}</div>
-      <div style="font-size:13px;color:var(--muted);margin-top:8px;">${e.season} Season, Week ${e.week}</div>
-    `;
-    grid.append(card);
-  });
-  sec.append(grid);
-  app.append(sec);
-}
-
-/* ============================================================
-   RIVALRY TROPHIES
-============================================================ */
-if (D.rivalryTrophies && D.rivalryTrophies.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "🏆 Rivalry Trophies (Head-to-Head Series)"));
-  const grid = $("div", "rivalry-grid");
-  D.rivalryTrophies.forEach(r => {
-    const card = $("div", "rivalry-card");
-    const leader = r.win_pct > 50 ? r.winningmanager : r.losingmanager;
-    const leaderPct = r.win_pct > 50 ? r.win_pct : 100 - r.win_pct;
-    card.innerHTML = `
-      <div class="matchup">
-        <span class="winner">${r.winningmanager}</span>
-        <span style="color:var(--muted);"> leads </span>
-        <span class="loser">${r.losingmanager}</span>
-        <span style="color:var(--muted); margin-left:4px;">${r.wins}–${r.losses}</span>
-      </div>
-      <div class="stats">
-        <div class="stat">
-          <div class="stat-value">${r.total_games}</div>
-          <div class="stat-label">Meetings</div>
-        </div>
-        <div class="stat">
-          <div class="stat-value">${r.wins}–${r.losses}</div>
-          <div class="stat-label">Series</div>
-        </div>
-        <div class="stat pct">
-          <div class="stat-value">${leaderPct}%</div>
-          <div class="stat-label">${leader}'s Win %</div>
-        </div>
-      </div>
-    `;
-    grid.append(card);
-  });
-  sec.append(grid);
-  app.append(sec);
-}
-
-/* ============================================================
-   SEASON-BY-SEASON STANDINGS
-============================================================ */
-if (D.seasonStandings && D.seasonStandings.length) {
-  const sec = $("section", "section");
-  sec.append($("h2", null, "📈 Season-by-Season Standings"));
-  
-  const bySeason = {};
-  D.seasonStandings.forEach(s => {
-    if (!bySeason[s.season]) bySeason[s.season] = [];
-    bySeason[s.season].push(s);
-  });
-  
-  Object.keys(bySeason).sort((a,b) => b-a).forEach(season => {
-    const standings = bySeason[season];
-    const block = $("div", "season-block");
-    block.append($("h3", null, season + " Season"));
-    const table = $("table", "season-table");
-    table.innerHTML = `
-      <thead><tr>
-        <th>#</th><th>Manager</th><th>Record</th><th>Points For</th>
-      </tr></thead>
-    `;
-    const body = $("tbody");
-    standings.forEach(s => {
-      const row = $("tr" + (s.rank === 1 ? " champ" : ""));
-      row.innerHTML = `
-        <td class="rank${s.rank === 1 ? ' champ' : ''}">${s.rank}</td>
-        <td class="name">${s.manager}</td>
-        <td class="record">${s.wins}-${s.losses}</td>
-        <td class="points">${pts(s.points_for)}</td>
-      `;
-      body.append(row);
-    });
-    table.append(body);
-    block.append(table);
-    sec.append(block);
-  });
-  app.append(sec);
-}
-
-/* ============================================================
-   WEEKLY BLOWOUTS & NAIL-BITERS (Collapsible, at bottom)
-============================================================ */
-if (D.weeklyExtremes && D.weeklyExtremes.length) {
+/** A collapsed <details> whose summary is the given HTML. */
+function accordion(summaryHtml) {
   const details = $("details", "accordion");
-  details.innerHTML = `<summary>📅 Weekly Blowouts & Nail-Biters (${D.weeklyExtremes.length} weeks)</summary>`;
-  const sec = $("section", "section");
-  
-  D.weeklyExtremes.forEach(w => {
-    const grid = $("div", "week-extremes");
-    grid.innerHTML = `
-      <div class="extreme-card blowout">
-        <div class="label">Biggest Blowout</div>
-        <div class="matchup">${w.bb_winner} def. ${w.bb_loser}</div>
-        <div class="score">${pts(w.bb_wp)} – ${pts(w.bb_lp)}</div>
-        <div class="diff">Margin: ${pts(w.biggest_blowout_diff)}</div>
-      </div>
-      <div class="extreme-card nailbiter">
-        <div class="label">Closest Game</div>
-        <div class="matchup">${w.cg_winner} def. ${w.cg_loser}</div>
-        <div class="score">${pts(w.cg_wp)} – ${pts(w.cg_lp)}</div>
-        <div class="diff">Margin: ${pts(w.closest_diff)}</div>
-      </div>
-    `;
-    sec.append(grid);
+  details.innerHTML = `<summary>${summaryHtml}</summary>`;
+  return details;
+}
+
+/** One "W 12" style stat inside a leaderboard row. */
+function leaderboardStat(label, value, valueClass) {
+  const cls = valueClass ? "stat-value " + valueClass : "stat-value";
+  return `<div class="stat"><span class="stat-label">${label}</span><span class="${cls}">${value}</span></div>`;
+}
+
+/** A ranked leaderboard row: rank, manager name and a strip of stats. */
+function leaderboardRow(rank, name, stats) {
+  const row = $("div", "record-row");
+  row.innerHTML = `
+    <div class="rank">${rank}</div>
+    <div class="name">${name}</div>
+    <div class="stats">${stats.join("")}</div>
+  `;
+  return row;
+}
+
+/** One label/value line on a player loyalty card. */
+const loyaltyStat = (label, value) => `
+      <div class="stat-row">
+        <span class="stat-label">${label}</span>
+        <span class="stat-value">${value}</span>
+      </div>`;
+
+/** Rank-1 detection used by several sections. */
+const isChampion = row => row.rank === 1;
+
+// ---------------------------------------------------------------- champions
+
+function renderChampions() {
+  addSection("🏆 League Champions", D.champions, (section, champions) => {
+    champions.forEach(c => {
+      const card = $("div", "champion");
+      card.innerHTML = `
+        <div class="season">${c.season}</div>
+        <div class="info">
+          <div class="name">${c.propername} <span class="trophy">🏆</span></div>
+          <div class="team">${c.team_name}</div>
+        </div>
+      `;
+      section.append(card);
+    });
   });
-  
-  details.append(sec);
+}
+
+function championshipGameRow(winner, loser) {
+  const row = $("div", "championship-game");
+  row.innerHTML = `
+    <div class="team winner">
+      <div class="name">${winner.propername} <span class="trophy">🏆</span></div>
+      <div class="score">${pts(winner.points)} pts</div>
+      <div class="record">${winner.team_name}</div>
+    </div>
+    <div class="vs">vs</div>
+    <div class="team">
+      <div class="name">${loser.propername} <span class="trophy-runner">🥈</span></div>
+      <div class="score">${pts(loser.points)} pts</div>
+      <div class="record">${loser.team_name}</div>
+    </div>
+  `;
+  return row;
+}
+
+function renderChampionshipGames() {
+  addSection("🏈 Championship Games", D.championshipGames, (section, rows) => {
+    const bySeason = groupBy(rows, "season");
+    newestFirst(bySeason).forEach(season => {
+      const games = bySeason[season];
+      section.append($("h3", null, season + " Season"));
+
+      // NOTE: every row of a final is paired with its opposite row, so a final
+      // stored as two rows (one per team) is rendered once per row.
+      games.forEach(game => {
+        const winner = game.winner === "true" ? game : games.find(x => x !== game && x.winner === "true");
+        const loser = game.winner === "false" ? game : games.find(x => x !== game && x.winner === "false");
+        if (!winner || !loser) return;
+        section.append(championshipGameRow(winner, loser));
+      });
+    });
+  });
+}
+
+// ---------------------------------------------------------------- playoffs
+
+function renderFirstRoundByes() {
+  addSection("🥇 Regular Season Champions (1st-Round Byes)", D.firstRoundByes, (section, byes) => {
+    section.append(dataTable(
+      "award-table",
+      ["#", "Season", "Manager", "Record", "Points For", "Seed"],
+      byes,
+      b => [
+        cell("rank", b.rank),
+        cell("season", b.season),
+        cell("name", b.propername),
+        cell("", `${b.wins}-${b.losses}`),
+        cell("points", pts(b.points_for)),
+        cell("", `#${b.rank}`)
+      ].join(""),
+      () => "bye"
+    ));
+  });
+}
+
+function playoffParticipantItem(p) {
+  const isBye = p.rank <= 2;
+  const li = $("li");
+  li.innerHTML = `
+    <span class="seed">#${p.rank}${isBye ? " (bye)" : ""}</span>
+    <span class="participants">
+      <span class="participant${isBye ? " bye" : ""}${isChampion(p) ? " champ" : ""}">
+        ${p.propername} (${p.wins}-${p.losses})
+      </span>
+    </span>
+  `;
+  return li;
+}
+
+function renderPlayoffParticipants() {
+  addSection("📋 Playoff Appearances by Season", D.playoffParticipants, (section, rows) => {
+    const bySeason = groupBy(rows, "season");
+    newestFirst(bySeason).forEach(season => {
+      const participants = bySeason[season].sort((a, b) => a.rank - b.rank);
+      const details = accordion(`${season} Season (${participants.length} teams)`);
+      const list = $("ul", "accordion-list");
+      participants.forEach(p => list.append(playoffParticipantItem(p)));
+      details.append(list);
+      section.append(details);
+    });
+  });
+}
+
+// ---------------------------------------------------------------- all-time records
+
+function renderAllTimeRecords() {
+  addSection("📊 All-Time Records (Regular Season)", D.allTimeRecords, (section, records) => {
+    records.forEach((r, i) => section.append(leaderboardRow(i + 1, r.propername, [
+      leaderboardStat("W", r.wins),
+      leaderboardStat("L", r.losses),
+      leaderboardStat("PCT", Number(r.win_percentage).toFixed(3), "pct")
+    ])));
+  });
+}
+
+function renderPlayoffRecords() {
+  addSection("⚔️ All-Time Playoff Records", D.playoffRecords, (section, records) => {
+    records.forEach((r, i) => section.append(leaderboardRow(i + 1, r.propername, [
+      leaderboardStat("W", r.wins),
+      leaderboardStat("L", r.losses),
+      leaderboardStat("Apps", r.appearances),
+      leaderboardStat("Chips", r.championships)
+    ])));
+  });
+}
+
+// ---------------------------------------------------------------- MVP awards
+
+/** Shared by the "highest" and "lowest" single-game team score tables. */
+function teamScoreTable(rows) {
+  return dataTable(
+    "award-table",
+    ["#", "Season", "Week", "Manager", "Team", "Points"],
+    rows,
+    (g, i) => [
+      cell("rank", i + 1),
+      cell("season", g.season),
+      cell("season", `Wk ${g.week}`),
+      cell("name", g.manager),
+      cell("", g.team_name),
+      cell("points", pts(g.points))
+    ].join("")
+  );
+}
+
+function renderMvpAwards() {
+  addSection("⚡ MVP Awards", D.biggestPlayerGames, (section, biggestGames) => {
+    section.append($("h3", null, "Biggest Single-Game Player Performances"));
+    section.append(dataTable(
+      "award-table",
+      ["#", "Season", "Week", "Manager", "Player", "Pos", "Points"],
+      biggestGames,
+      (g, i) => [
+        cell("rank", i + 1),
+        cell("season", g.season),
+        cell("season", `Wk ${g.week}`),
+        cell("name", g.manager),
+        cell("player", g.player_name),
+        cell("pos", g.played_position),
+        cell("points", pts(g.points))
+      ].join("")
+    ));
+
+    if (hasRows(D.bestPlayerSeasons)) {
+      section.append($("h3", null, "Best Player Seasons (Total Points)"));
+      section.append(dataTable(
+        "award-table",
+        ["#", "Season", "Manager", "Player", "Pos", "Games", "Total Pts"],
+        D.bestPlayerSeasons,
+        (s, i) => [
+          cell("rank", i + 1),
+          cell("season", s.season),
+          cell("name", s.manager),
+          cell("player", s.player_name),
+          cell("pos", s.played_position),
+          cell("", s.games_played),
+          cell("points", pts(s.total_points))
+        ].join("")
+      ));
+    }
+
+    if (hasRows(D.topTeamGames)) {
+      section.append($("h3", null, "🏅 Highest Team Scores (Single Game)"));
+      section.append(teamScoreTable(D.topTeamGames));
+    }
+
+    if (hasRows(D.bottomTeamGames)) {
+      section.append($("h3", null, "💀 Lowest Team Scores (Single Game)"));
+      section.append(teamScoreTable(D.bottomTeamGames));
+    }
+  });
+}
+
+// ---------------------------------------------------------------- player awards
+
+function renderIronMan() {
+  addSection("🛡️ Iron Man Award (Most Games Started)", D.ironMan, (section, players) => {
+    const list = $("div", "ironman-list");
+    players.forEach((p, i) => {
+      const item = $("div", "ironman-item");
+      item.innerHTML = `
+        <div class="rank">${i + 1}</div>
+        <div class="info">
+          <div class="player">${p.player_name}</div>
+          <div class="meta">${p.manager} • ${p.played_position} • ${p.first_season}–${p.last_season}</div>
+        </div>
+        <div class="games">${p.games_started}</div>
+      `;
+      list.append(item);
+    });
+    section.append(list);
+  });
+}
+
+function renderPlayerLoyalty() {
+  addSection("🤝 Player Loyalty (Same Manager, 2+ Seasons)", D.playerLoyalty, (section, players) => {
+    const grid = $("div", "loyalty-grid");
+    players.forEach(p => {
+      const card = $("div", "loyalty-card");
+      card.innerHTML = `
+        <div class="player-name">${p.player_name} <span class="badge turf">${p.seasons} Seasons</span></div>
+        <div class="player-meta">${p.manager} • ${p.played_position} • ${p.first_season}–${p.last_season}</div>
+        ${loyaltyStat("Games", p.total_games)}
+        ${loyaltyStat("Total Pts", pts(p.total_points))}
+        ${loyaltyStat("Avg/Game", pts(p.avg_points))}
+      `;
+      grid.append(card);
+    });
+    section.append(grid);
+  });
+}
+
+// ---------------------------------------------------------------- league extremes
+
+function renderAllTimeExtremes() {
+  addSection("🌍 All-Time League Extremes", D.allTimeExtremes, (section, extremes) => {
+    const grid = $("div", "alltime-extreme");
+    extremes.forEach(e => {
+      const isBlowout = e.type === "biggest_blowout";
+      const card = $("div", "alltime-card" + (isBlowout ? " blowout" : " closest"));
+      card.innerHTML = `
+        <div class="icon">${isBlowout ? "💥" : "📏"}</div>
+        <div class="title">${isBlowout ? "Biggest Blowout" : "Closest Game"}</div>
+        <div class="matchup">${e.winningmanager} def. ${e.losingmanager}</div>
+        <div class="score">${pts(e.winningpoints)} – ${pts(e.losingpoints)}</div>
+        <div class="diff">${pts(e.pointdiff)}</div>
+        <div style="font-size:13px;color:var(--muted);margin-top:8px;">${e.season} Season, Week ${e.week}</div>
+      `;
+      grid.append(card);
+    });
+    section.append(grid);
+  });
+}
+
+function renderRivalryTrophies() {
+  addSection("🏆 Rivalry Trophies (Head-to-Head Series)", D.rivalryTrophies, (section, rivalries) => {
+    const grid = $("div", "rivalry-grid");
+    rivalries.forEach(r => {
+      const leader = r.win_pct > 50 ? r.winningmanager : r.losingmanager;
+      const leaderPct = r.win_pct > 50 ? r.win_pct : 100 - r.win_pct;
+      const card = $("div", "rivalry-card");
+      card.innerHTML = `
+        <div class="matchup">
+          <span class="winner">${r.winningmanager}</span>
+          <span style="color:var(--muted);"> leads </span>
+          <span class="loser">${r.losingmanager}</span>
+          <span style="color:var(--muted); margin-left:4px;">${r.wins}–${r.losses}</span>
+        </div>
+        <div class="stats">
+          <div class="stat">
+            <div class="stat-value">${r.total_games}</div>
+            <div class="stat-label">Meetings</div>
+          </div>
+          <div class="stat">
+            <div class="stat-value">${r.wins}–${r.losses}</div>
+            <div class="stat-label">Series</div>
+          </div>
+          <div class="stat pct">
+            <div class="stat-value">${leaderPct}%</div>
+            <div class="stat-label">${leader}'s Win %</div>
+          </div>
+        </div>
+      `;
+      grid.append(card);
+    });
+    section.append(grid);
+  });
+}
+
+// ---------------------------------------------------------------- standings
+
+function renderSeasonStandings() {
+  addSection("📈 Season-by-Season Standings", D.seasonStandings, (section, rows) => {
+    const bySeason = groupBy(rows, "season");
+    newestFirst(bySeason).forEach(season => {
+      const block = $("div", "season-block");
+      block.append($("h3", null, season + " Season"));
+      block.append(dataTable(
+        "season-table",
+        ["#", "Manager", "Record", "Points For"],
+        bySeason[season],
+        s => [
+          cell("rank" + (isChampion(s) ? " champ" : ""), s.rank),
+          cell("name", s.manager),
+          cell("record", `${s.wins}-${s.losses}`),
+          cell("points", pts(s.points_for))
+        ].join(""),
+        s => isChampion(s) ? "champ" : null
+      ));
+      section.append(block);
+    });
+  });
+}
+
+/** Biggest blowout / closest game for one week, as a pair of cards. */
+function weeklyExtremesGrid(w) {
+  const card = (kind, label, winner, loser, winnerPoints, loserPoints, margin) => `
+      <div class="extreme-card ${kind}">
+        <div class="label">${label}</div>
+        <div class="matchup">${winner} def. ${loser}</div>
+        <div class="score">${pts(winnerPoints)} – ${pts(loserPoints)}</div>
+        <div class="diff">Margin: ${pts(margin)}</div>
+      </div>`;
+
+  const grid = $("div", "week-extremes");
+  grid.innerHTML = `
+    ${card("blowout", "Biggest Blowout", w.bb_winner, w.bb_loser, w.bb_wp, w.bb_lp, w.biggest_blowout_diff)}
+    ${card("nailbiter", "Closest Game", w.cg_winner, w.cg_loser, w.cg_wp, w.cg_lp, w.closest_diff)}
+  `;
+  return grid;
+}
+
+/** Collapsed list of every week's extremes, shown at the very bottom of the page. */
+function renderWeeklyExtremes() {
+  if (!hasRows(D.weeklyExtremes)) return;
+  const details = accordion(`📅 Weekly Blowouts & Nail-Biters (${D.weeklyExtremes.length} weeks)`);
+  const section = $("section", "section");
+  D.weeklyExtremes.forEach(w => section.append(weeklyExtremesGrid(w)));
+  details.append(section);
   app.append(details);
 }
 
-/* ============================================================
-   FALLBACK
-============================================================ */
-if (!D.champions && !D.championshipGames && !D.firstRoundByes && !D.playoffParticipants && 
-    !D.allTimeRecords && !D.playoffRecords && !D.biggestPlayerGames && !D.bestPlayerSeasons &&
-    !D.topTeamGames && !D.bottomTeamGames && !D.ironMan && !D.playerLoyalty && 
-    !D.weeklyExtremes && !D.allTimeExtremes && !D.rivalryTrophies && !D.seasonStandings) {
+// ---------------------------------------------------------------- page
+
+const LORE_KEYS = [
+  "champions", "championshipGames", "firstRoundByes", "playoffParticipants",
+  "allTimeRecords", "playoffRecords", "biggestPlayerGames", "bestPlayerSeasons",
+  "topTeamGames", "bottomTeamGames", "ironMan", "playerLoyalty",
+  "weeklyExtremes", "allTimeExtremes", "rivalryTrophies", "seasonStandings"
+];
+
+renderChampions();
+renderChampionshipGames();
+renderFirstRoundByes();
+renderPlayoffParticipants();
+renderAllTimeRecords();
+renderPlayoffRecords();
+renderMvpAwards();
+renderIronMan();
+renderPlayerLoyalty();
+renderAllTimeExtremes();
+renderRivalryTrophies();
+renderSeasonStandings();
+renderWeeklyExtremes();
+
+if (LORE_KEYS.every(key => !D[key])) {
   app.append($("p", "empty", "No League Lore data available yet."));
 }
-"""
-
-PAGES = [("index.html", "Matchups"), ("scores.html", "Weekly Scores"), ("parlays.html", "Parlays"), ("halloffame.html", "League Lore")]
-
-
-def nav(active):
-    return "".join(
-        f'<a href="{href}"' + (' aria-current="page"' if href == active else "") + f">{label}</a>"
-        for href, label in PAGES
-    )
-
-
-def render(filename, title, desc, sub, script, data, updated):
-    payload = json.dumps(data).replace("</", "<\\/")
-    html = (
-        TEMPLATE.replace("__SCRIPT__", script)
-        .replace("__TITLE__", title)
-        .replace("__DESC__", desc)
-        .replace("__H1__", title)
-        .replace("__SUB__", sub)
-        .replace("__NAV__", nav(filename))
-        .replace("__UPDATED__", updated)
-        .replace("__DATA__", payload)
-    )
-    return html
-
-
-def whole(n):
-    return int(n) if n is not None else None
-
-
-def main():
-    database_url = os.environ["DATABASE_URL"]
-    if database_url.startswith("postgres://"):
-        database_url = "postgresql+psycopg2://" + database_url[len("postgres://"):]
-    elif database_url.startswith("postgresql://"):
-        database_url = "postgresql+psycopg2://" + database_url[len("postgresql://"):]
-    engine = create_engine(database_url)
-    with engine.connect() as conn:
-        matchups = fetch_matchups(conn)
-        parlays = fetch_parlays(conn)
-        weekly_scores = fetch_weekly_scores(conn)
-        champions = fetch_champions(conn)
-        championship_games = fetch_championship_games(conn)
-        first_round_byes = fetch_first_round_byes(conn)
-        playoff_participants = fetch_playoff_participants(conn)
-        all_time_records = fetch_all_time_records(conn)
-        playoff_records = fetch_playoff_records(conn)
-        biggest_player_games = fetch_biggest_player_games(conn)
-        best_player_seasons = fetch_best_player_seasons(conn)
-        top_team_games = fetch_top_team_games(conn)
-        bottom_team_games = fetch_bottom_team_games(conn)
-        iron_man = fetch_iron_man(conn)
-        player_loyalty = fetch_player_loyalty(conn)
-        weekly_extremes = fetch_weekly_extremes(conn)
-        all_time_extremes = fetch_all_time_extremes(conn)
-        rivalry_trophies = fetch_rivalry_trophies(conn)
-        season_standings = fetch_season_standings(conn)
-
-    season = whole(matchups[0]["season"]) if matchups else None
-    week = whole(matchups[0]["week"]) if matchups else None
-    score_week = whole(weekly_scores[0]["week"]) if weekly_scores else None
-    score_season = whole(weekly_scores[0]["season"]) if weekly_scores else season
-    updated = datetime.now(timezone.utc).strftime("%b %d, %Y")
-    season_label = f"{season} season" if season else "This season"
-
-    out = Path("site")
-    out.mkdir(exist_ok=True)
-
-    (out / "index.html").write_text(
-        render(
-            "index.html",
-            f"{LEAGUE} - Week {week}" if week else f"{LEAGUE} - Matchups",
-            "Fantasy football matchups with head-to-head history: all-time series, closest finish, and biggest blowout.",
-            f"{season_label}: head-to-head history for every matchup",
-            MATCHUPS_JS,
-            {"matchups": matchups},
-            updated,
-        ),
-        encoding="utf-8",
-    )
-    (out / "scores.html").write_text(
-        render(
-            "scores.html",
-            f"{LEAGUE} - Week {score_week} Scores" if score_week else f"{LEAGUE} - Weekly Scores",
-            "Every manager's score from the latest completed fantasy football week, with last place responsible for next week's parlay.",
-            f"{score_season} season: Week {score_week} scores" if score_week else "Scores from the latest completed week",
-            SCORES_JS,
-            {"scores": weekly_scores},
-            updated,
-        ),
-        encoding="utf-8",
-    )
-    (out / "parlays.html").write_text(
-        render(
-            "parlays.html",
-            f"{LEAGUE} - Parlays",
-            "Parlay hits and misses for each manager this fantasy football season.",
-            f"{season_label}: hits and misses by manager",
-            PARLAYS_JS,
-            {"parlays": parlays},
-            updated,
-        ),
-        encoding="utf-8",
-    )
-    (out / "halloffame.html").write_text(
-        render(
-            "halloffame.html",
-            f"{LEAGUE} - League Lore",
-            "League champions, playoff history, MVP awards, player loyalty, rivalry trophies, and all-time records.",
-            "Champions, MVPs, Iron Men, Rivalries & All-Time Records",
-            HALL_OF_FAME_JS,
-            {
-                "champions": champions,
-                "championshipGames": championship_games,
-                "firstRoundByes": first_round_byes,
-                "playoffParticipants": playoff_participants,
-                "allTimeRecords": all_time_records,
-                "playoffRecords": playoff_records,
-                "biggestPlayerGames": biggest_player_games,
-                "bestPlayerSeasons": best_player_seasons,
-                "topTeamGames": top_team_games,
-                "bottomTeamGames": bottom_team_games,
-                "ironMan": iron_man,
-                "playerLoyalty": player_loyalty,
-                "weeklyExtremes": weekly_extremes,
-                "allTimeExtremes": all_time_extremes,
-                "rivalryTrophies": rivalry_trophies,
-                "seasonStandings": season_standings,
-            },
-            updated,
-        ),
-        encoding="utf-8",
-    )
-    print(f"Wrote site/index.html ({len(matchups)} matchups), site/scores.html ({len(weekly_scores)} scores), site/parlays.html ({len(parlays)} managers), and site/halloffame.html (League Lore)")
+""",
+}
 
 
 if __name__ == "__main__":
