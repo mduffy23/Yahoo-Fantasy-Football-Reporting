@@ -20,3 +20,4 @@ sheet_service.json
 !ingest.py
 !.gitignore
 !.github/workflows/update-site.yml
+.env
