@@ -4,7 +4,6 @@ __pycache__/
 *.pyc
 .env
 .agents/
-.github/
 .vscode/
 *.ipynb
 *.json
@@ -20,6 +19,4 @@ sheet_service.json
 !build_weekly_report.py
 !ingest.py
 !.gitignore
-CLAUDE.md
-README.md
-getParlays.py
+!.github/workflows/update-site.yml
