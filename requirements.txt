@@ -1,7 +1,0 @@
-pandas
-sqlalchemy
-psycopg2-binary
-yahoo_fantasy_api
-yahoo_oauth
-gspread
-google-auth
