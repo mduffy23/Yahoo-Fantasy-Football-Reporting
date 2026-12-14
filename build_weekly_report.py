@@ -416,16 +416,59 @@ TEMPLATE = """<!doctype html>
 @media (prefers-color-scheme: dark) {
   :root { --paper: #0f1726; --ink: #e8edf4; --muted: #94a1b6; --rule: #26324a; --turf: #4c9b76; --gold: #e8b73a; }
 }
+
+/* Forced theme overrides (set via JS + localStorage) */
+html[data-theme="light"] {
+  --paper: #eef1f4; --ink: #14213d; --muted: #5b6679; --rule: #cfd6df;
+  --turf: #2e6b4f; --gold: #d9a21b;
+}
+html[data-theme="dark"] {
+  --paper: #0f1726; --ink: #e8edf4; --muted: #94a1b6; --rule: #26324a; --turf: #4c9b76; --gold: #e8b73a;
+}
+
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.5 var(--body); }
 main { max-width: 880px; margin: 0 auto; padding: 48px 20px 72px; }
 header { border-bottom: 4px solid var(--gold); padding-bottom: 16px; margin-bottom: 8px; }
 h1 { margin: 0; font: 700 clamp(44px, 11vw, 84px)/0.95 var(--display); letter-spacing: -0.01em; }
 header p { margin: 8px 0 0; color: var(--muted); }
-nav { display: flex; gap: 20px; margin-top: 16px; font-weight: 500; flex-wrap: wrap; }
+.header-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-top: 16px; }
+nav { display: flex; gap: 20px; font-weight: 500; flex-wrap: wrap; }
 nav a { color: var(--muted); text-decoration: none; padding-bottom: 2px; border-bottom: 2px solid transparent; }
 nav a:hover { color: var(--ink); }
 nav a[aria-current] { color: var(--ink); border-bottom-color: var(--turf); }
+
+/* Theme toggle button */
+.theme-toggle {
+  background: none;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 18px;
+  transition: background 0.2s, border-color 0.2s, transform 0.2s;
+  flex-shrink: 0;
+}
+.theme-toggle:hover {
+  background: color-mix(in srgb, var(--gold) 15%, var(--paper));
+  border-color: var(--gold);
+  transform: scale(1.05);
+}
+.theme-toggle:focus-visible {
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+.theme-toggle .sun { display: none; }
+.theme-toggle .moon { display: inline; }
+html[data-theme="light"] .theme-toggle .sun { display: inline; }
+html[data-theme="light"] .theme-toggle .moon { display: none; }
+html[data-theme="dark"] .theme-toggle .sun { display: inline; }
+html[data-theme="dark"] .theme-toggle .moon { display: none; }
 
 /* ===== ORIGINAL PAGE STYLES (Matchups, Scores, Parlays) ===== */
 .matchup { padding: 32px 0; border-bottom: 1px solid var(--rule); }
@@ -639,7 +682,13 @@ nav a[aria-current] { color: var(--ink); border-bottom-color: var(--turf); }
   <header>
     <h1>__H1__</h1>
     <p>__SUB__</p>
-    <nav aria-label="Pages">__NAV__</nav>
+    <div class="header-row">
+      <nav aria-label="Pages">__NAV__</nav>
+      <button class="theme-toggle" aria-label="Toggle dark mode" title="Toggle dark mode">
+        <span class="sun" aria-hidden="true">☀️</span>
+        <span class="moon" aria-hidden="true">🌙</span>
+      </button>
+    </div>
   </header>
   <div id="app"></div>
   <footer>Updated __UPDATED__</footer>
@@ -649,6 +698,34 @@ const D = __DATA__;
 const $ = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) e.className = cls; if (txt != null) e.textContent = txt; return e; };
 const pts = n => String(Number(Number(n).toFixed(2)));
 const app = document.getElementById("app");
+
+/* ============================================================
+   THEME TOGGLE
+============================================================ */
+(function() {
+  const toggle = document.querySelector('.theme-toggle');
+  if (!toggle) return;
+  
+  // Get saved theme or default to system preference
+  const saved = localStorage.getItem('theme');
+  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+  const initial = saved || (prefersDark ? 'dark' : 'light');
+  document.documentElement.setAttribute('data-theme', initial);
+  
+  toggle.addEventListener('click', () => {
+    const current = document.documentElement.getAttribute('data-theme');
+    const next = current === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    localStorage.setItem('theme', next);
+  });
+  
+  // Listen for system preference changes (only if user hasn't set a preference)
+  window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => {
+    if (!localStorage.getItem('theme')) {
+      document.documentElement.setAttribute('data-theme', e.matches ? 'dark' : 'light');
+    }
+  });
+})();
 
 /* ============================================================
    LEAGUE CHAMPIONS
