@@ -97,17 +97,23 @@ Order By wins desc
 ''')
 
 PLAYOFF_RECORDS_SQL = text('''
-With playoff_wins as (
+With deduped_playoffs as (
+  -- Deduplicate: one row per team per game (playoffs_matchups may have multiple rows per team per game)
+  Select distinct on (season, week, matchup_id, manager_nickname)
+    season, week, matchup_id, manager_nickname, winner
+  From playoffs_matchups
+  Order By season, week, matchup_id, manager_nickname
+), playoff_wins as (
   Select mm.propername, count(*) as wins
-  From playoffs_matchups pm
-  Join manager_map mm on pm.manager_nickname = mm.manager_nickname
-  Where pm.winner = 'true'
+  From deduped_playoffs dp
+  Join manager_map mm on dp.manager_nickname = mm.manager_nickname
+  Where dp.winner = 'true'
   Group By mm.propername
 ), playoff_losses as (
   Select mm.propername, count(*) as losses
-  From playoffs_matchups pm
-  Join manager_map mm on pm.manager_nickname = mm.manager_nickname
-  Where pm.winner = 'false'
+  From deduped_playoffs dp
+  Join manager_map mm on dp.manager_nickname = mm.manager_nickname
+  Where dp.winner = 'false'
   Group By mm.propername
 ), playoff_appearances as (
   Select propername, count(distinct season) as appearances
@@ -467,6 +473,8 @@ nav a[aria-current] { color: var(--ink); border-bottom-color: var(--turf); }
 .theme-toggle .moon { display: inline; }
 html[data-theme="light"] .theme-toggle .sun { display: inline; }
 html[data-theme="light"] .theme-toggle .moon { display: none; }
+html[data-theme="dark"] .theme-toggle .sun { display: none; }
+html[data-theme="dark"] .theme-toggle .moon { display: inline; }
 
 .matchup { padding: 32px 0; border-bottom: 1px solid var(--rule); }
 .score-callout { margin: 24px 0; padding: 18px 20px; border-left: 5px solid var(--gold); background: color-mix(in srgb, var(--gold) 12%, var(--paper)); }
