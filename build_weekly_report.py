@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 """
 build_weekly_report.py - run the report queries and write a static site into ./site
 
@@ -1251,9 +1252,9 @@ function matchup(m) {
     const sb = $("span", "b"); sb.style.flex = l;
     bar.append(sa, sb);
   }
-  const line = w > l ? A + " leads the series " + w + "\\u2013" + l
-             : l > w ? B + " leads the series " + l + "\\u2013" + w
-             : "Series tied " + w + "\\u2013" + l;
+  const line = w > l ? A + " leads the series " + w + "\–" + l
+             : l > w ? B + " leads the series " + l + "\–" + w
+             : "Series tied " + w + "\–" + l;
   series.append(bar, $("p", null, line));
   el.append(series);
 
