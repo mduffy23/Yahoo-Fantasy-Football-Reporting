@@ -4,6 +4,13 @@ on:
   schedule:
     - cron: "0 12 * * 2,3"   # Tuesday and Wednesday, 12:00 UTC
   workflow_dispatch:          # lets you run it by hand from the Actions tab
+  push:
+    branches: [main]
+    paths:
+      - 'build_weekly_report.py'
+      - 'ingest.py'
+      - 'requirements.txt'
+      - '.github/workflows/update-site.yml'
 
 permissions:
   contents: read
