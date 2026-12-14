@@ -35,6 +35,11 @@ jobs:
 
       - run: pip install -r requirements.txt
 
+      - name: Debug - check Python and deps
+        run: |
+          python --version
+          pip list
+
       - name: Ingest from Yahoo into Supabase
         run: python ingest.py
         env:

@@ -18,6 +18,7 @@ sheet_service.json
 # Keep these files
 !build_weekly_report.py
 !ingest.py
+!getParlays.py
 !requirements.txt
 !.gitignore
 !.github/workflows/update-site.yml
