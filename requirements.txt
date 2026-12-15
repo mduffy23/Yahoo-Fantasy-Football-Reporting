@@ -5,3 +5,4 @@ yahoo_fantasy_api
 yahoo_oauth
 gspread
 google-auth
+python-dotenv
