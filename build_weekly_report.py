@@ -28,6 +28,9 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from dotenv import load_dotenv
+load_dotenv()
+
 import pandas as pd
 from sqlalchemy import create_engine, text
 
@@ -113,19 +116,33 @@ ORDER BY m.points DESC, m.manager_nickname
 CHAMPIONS_SQL = text('''
 Select season, propername, team_name
 From league_winners
-Order By season
+Order By season desc
 ''')
 
 CHAMPIONSHIP_GAMES_SQL = text('''
-Select season, week, propername, team_name, points, winner
-From finals_playoff_matchups
-Order By season, week, matchup_id
+Select 
+  w.season,
+  w.week,
+  w.propername as winning_manager,
+  w.team_name as winning_team,
+  w.points as winning_points,
+  l.propername as losing_manager,
+  l.team_name as losing_team,
+  l.points as losing_points
+From finals_playoff_matchups w
+Join finals_playoff_matchups l 
+  on w.season = l.season 
+  and w.week = l.week 
+  and w.winner = 'true' 
+  and l.winner = 'false'
+Order By w.season desc, w.week
 ''')
 
 FIRST_ROUND_BYES_SQL = text('''
 Select season, propername, wins, losses, points_for, rank
 From first_round_playoff_byes
-Order By season, rank
+Where rank = 1
+Order By season desc
 ''')
 
 PLAYOFF_PARTICIPANTS_SQL = text('''
@@ -156,25 +173,32 @@ Group by mm.propername
   Group By propername
 )
 Select 
-  coalesce(p.propername, a.propername, c.propername) as propername,
+  mp.propername as propername,
   coalesce(p.wins, 0) as wins,
   coalesce(p.losses, 0) as losses,
   coalesce(a.appearances, 0) as appearances,
   coalesce(c.championships, 0) as championships
-From playoff_records p
+From all_managers mp 
+Left Join playoff_records p on mp.propername = p.propername
 Full Join playoff_appearances a on p.propername = a.propername
 Full Join championships c on coalesce(p.propername, a.propername) = c.propername
-Order By wins desc, championships desc
+Order By championships desc, wins desc, losses
 ''')
 
 BIGGEST_PLAYER_GAME_SQL = text('''
 Select r.season, r.week, mm.propername as manager, r.player_name, r.played_position, 
-       r.points, r.team_name
+       r.points, r.team_name, 
+       mm_opp.propername as opponent, 
+       mopp.team_name as opponent_name,
+       Case When mo.points > mopp.points then mm.propername else mm_opp.propername end as week_winner
 From player_info.detailed_roster r
 Join manager_map mm on r.manager_guid = mm.manager_guid
-Where r.played_position NOT IN ('BN', 'IR', 'K', 'DEF')
+Left Join manager_info.matchups mo on mo.team_key = r.team_key and r.week = mo.week and r.season = mo.season
+Left Join manager_info.matchups mopp on r.week = mopp.week and r.season = mopp.season and mo.matchup_id = mopp.matchup_id and mopp.team_key <> r.team_key
+Left join manager_map mm_opp on mopp.manager_guid = mm_opp.manager_guid
+Where r.played_position NOT IN ('BN', 'IR')
 Order By r.points DESC
-Limit 10
+Limit 15
 ''')
 
 BEST_PLAYER_SEASON_SQL = text('''
@@ -202,7 +226,7 @@ From (
 ) t
 Where rn = 1
 Order By points {direction}
-Limit 3
+Limit 5
 '''
 
 TOP_TEAM_GAMES_SQL = text(_TEAM_GAMES_SQL.format(direction="DESC"))
@@ -275,7 +299,7 @@ def _weekly_extremes_sql():
     return (
         "\nSelect mh.season, mh.week,\n       "
         + ",\n       ".join(columns)
-        + "\nFrom matchuphistory mh\nGroup By mh.season, mh.week\nOrder By mh.season, mh.week\n"
+        + "\nFrom matchuphistory mh\nGroup By mh.season, mh.week\nOrder By mh.season desc, mh.week desc\n"
     )
 
 
@@ -1239,19 +1263,19 @@ function renderChampions() {
   });
 }
 
-function championshipGameRow(winner, loser) {
+function championshipGameRow(game) {
   const row = $("div", "championship-game");
   row.innerHTML = `
     <div class="team winner">
-      <div class="name">${winner.propername} <span class="trophy">🏆</span></div>
-      <div class="score">${pts(winner.points)} pts</div>
-      <div class="record">${winner.team_name}</div>
+      <div class="name">${game.winning_manager} <span class="trophy">🏆</span></div>
+      <div class="score">${pts(game.winning_points)} pts</div>
+      <div class="record">${game.winning_team}</div>
     </div>
     <div class="vs">vs</div>
     <div class="team">
-      <div class="name">${loser.propername} <span class="trophy-runner">🥈</span></div>
-      <div class="score">${pts(loser.points)} pts</div>
-      <div class="record">${loser.team_name}</div>
+      <div class="name">${game.losing_manager} <span class="trophy-runner">🥈</span></div>
+      <div class="score">${pts(game.losing_points)} pts</div>
+      <div class="record">${game.losing_team}</div>
     </div>
   `;
   return row;
@@ -1263,14 +1287,8 @@ function renderChampionshipGames() {
     newestFirst(bySeason).forEach(season => {
       const games = bySeason[season];
       section.append($("h3", null, season + " Season"));
-
-      // NOTE: every row of a final is paired with its opposite row, so a final
-      // stored as two rows (one per team) is rendered once per row.
       games.forEach(game => {
-        const winner = game.winner === "true" ? game : games.find(x => x !== game && x.winner === "true");
-        const loser = game.winner === "false" ? game : games.find(x => x !== game && x.winner === "false");
-        if (!winner || !loser) return;
-        section.append(championshipGameRow(winner, loser));
+        section.append(championshipGameRow(game));
       });
     });
   });
@@ -1372,16 +1390,20 @@ function renderMvpAwards() {
     section.append($("h3", null, "Biggest Single-Game Player Performances"));
     section.append(dataTable(
       "award-table",
-      ["#", "Season", "Week", "Manager", "Player", "Pos", "Points"],
+      ["#", "Season", "Week", "Manager", "Team", "Player", "Pos", "Points", "Opponent", "Opp. Team", "Week Winner"],
       biggestGames,
       (g, i) => [
         cell("rank", i + 1),
         cell("season", g.season),
         cell("season", `Wk ${g.week}`),
         cell("name", g.manager),
+        cell("", g.team_name),
         cell("player", g.player_name),
         cell("pos", g.played_position),
-        cell("points", pts(g.points))
+        cell("points", pts(g.points)),
+        cell("name", g.opponent || "—"),
+        cell("", g.opponent_name || "—"),
+        cell("name", g.week_winner ? `<strong>${g.week_winner}</strong>` : "—")
       ].join("")
     ));
 
@@ -1559,7 +1581,12 @@ function renderWeeklyExtremes() {
   if (!hasRows(D.weeklyExtremes)) return;
   const details = accordion(`📅 Weekly Blowouts & Nail-Biters (${D.weeklyExtremes.length} weeks)`);
   const section = $("section", "section");
-  D.weeklyExtremes.forEach(w => section.append(weeklyExtremesGrid(w)));
+  const bySeason = groupBy(D.weeklyExtremes, "season");
+  newestFirst(bySeason).forEach(season => {
+    const weeks = bySeason[season];
+    section.append($("h4", null, season + " Season"));
+    weeks.forEach(w => section.append(weeklyExtremesGrid(w)));
+  });
   details.append(section);
   app.append(details);
 }
